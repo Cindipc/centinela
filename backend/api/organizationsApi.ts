@@ -1,15 +1,10 @@
 import { getSupabase } from '../supabase/client'
 import {
-  AUDIT_SELECT,
-  LICENSE_SELECT,
   ORGANIZATION_SELECT,
-  mapAuditLog,
   mapLicense,
   mapOrganization,
 } from './mappers'
 import type {
-  AuditLog,
-  DbAuditLogRow,
   DbLicenseRow,
   DbOrganizationRow,
   EffectiveLicenseStatus,
@@ -56,24 +51,6 @@ export async function getOrganization(id: string): Promise<Organization | null> 
   return data ? mapOrganization(data as unknown as DbOrganizationRow) : null
 }
 
-export async function createOrganization(input: OrganizationInput): Promise<Organization> {
-  const supabase = getSupabase()
-  const { data, error } = await supabase
-    .from('organizations')
-    .insert({
-      name: input.name,
-      slug: input.slug ?? null,
-      address: input.address ?? null,
-      center_lat: input.centerLat ?? null,
-      center_lng: input.centerLng ?? null,
-      status: input.status ?? 'activa',
-    })
-    .select(ORGANIZATION_SELECT)
-    .single()
-  if (error) throw error
-  return mapOrganization(data as unknown as DbOrganizationRow)
-}
-
 export async function updateOrganization(
   id: string,
   patch: Partial<OrganizationInput>
@@ -106,7 +83,7 @@ export async function getLicenses(organizationId?: string | null): Promise<Licen
   const supabase = getSupabase()
   let query = supabase
     .from('licenses')
-    .select(LICENSE_SELECT)
+    .select('id, organization_id, plan, status, start_date, end_date, max_users, max_zones, notes, created_at')
     .order('end_date', { ascending: false })
   if (organizationId) query = query.eq('organization_id', organizationId)
   const { data, error } = await query
@@ -128,7 +105,7 @@ export async function createLicense(input: LicenseInput): Promise<License> {
       max_zones: input.maxZones,
       notes: input.notes ?? null,
     })
-    .select(LICENSE_SELECT)
+    .select('id, organization_id, plan, status, start_date, end_date, max_users, max_zones, notes, created_at')
     .single()
   if (error) throw error
   return withEffectiveLicense(data as unknown as DbLicenseRow)
@@ -149,7 +126,7 @@ export async function updateLicense(id: string, patch: Partial<LicenseInput>): P
     .from('licenses')
     .update(dbPatch)
     .eq('id', id)
-    .select(LICENSE_SELECT)
+    .select('id, organization_id, plan, status, start_date, end_date, max_users, max_zones, notes, created_at')
     .single()
   if (error) throw error
   return withEffectiveLicense(data as unknown as DbLicenseRow)
@@ -228,27 +205,4 @@ export async function getPlatformStats(): Promise<PlatformStats> {
     panicAlertsActive: number('panic_alerts_active'),
     equipment: number('equipment'),
   }
-}
-
-export interface AuditLogFilters {
-  organizationId?: string | null
-  tableName?: string | null
-  action?: string | null
-  limit?: number
-}
-
-/** Auditoría visible según RLS: admin ve su universidad, superadmin ve todo. */
-export async function getAuditLogs(filters: AuditLogFilters = {}): Promise<AuditLog[]> {
-  const supabase = getSupabase()
-  let query = supabase
-    .from('audit_logs')
-    .select(AUDIT_SELECT)
-    .order('created_at', { ascending: false })
-    .limit(filters.limit ?? 100)
-  if (filters.organizationId) query = query.eq('organization_id', filters.organizationId)
-  if (filters.tableName) query = query.eq('table_name', filters.tableName)
-  if (filters.action) query = query.eq('action', filters.action)
-  const { data, error } = await query
-  if (error) throw error
-  return (data ?? []).map((row) => mapAuditLog(row as unknown as DbAuditLogRow))
 }

@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { STATUS_LABELS, ageLabel } from '@/composables/useIncidentQueue'
-import type { Incident, IncidentStatus, Profile } from '@backend/types'
+import { getIncidentHistory } from '@backend/api/incidentsApi'
+import { listEvidence } from '@backend/api/evidenceApi'
+import { useAuth } from '@/composables/useAuth'
+import type {
+  Incident,
+  IncidentEvidence,
+  IncidentHistoryEntry,
+  IncidentStatus,
+  Profile,
+} from '@backend/types'
 
 const props = defineProps<{
   incident: Incident | null
@@ -16,10 +25,11 @@ const props = defineProps<{
   /** Enlace a la ficha completa solo si el rol puede abrir esa ruta. */
   detailLink?: 'seguridad' | 'ti' | null
 }>()
+const { isLicenseReadOnly } = useAuth()
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'update-status', status: IncidentStatus): void
+  (e: 'update-status', payload: { status: IncidentStatus; resolutionNote?: string | null }): void
   (e: 'assign', profileId: string): void
   (e: 'self-assign'): void
 }>()
@@ -29,25 +39,114 @@ const typeLabels: Record<Incident['type'], string> = {
   equipo: 'Equipo / TI',
 }
 
-const selectedStatus = ref<IncidentStatus>('pendiente')
+const selectedStatus = ref<IncidentStatus>('reportado')
 const selectedAssignee = ref('')
+const resolutionNote = ref('')
+const evidence = ref<IncidentEvidence[]>([])
+const history = ref<IncidentHistoryEntry[]>([])
+const detailsError = ref<string | null>(null)
 
 watch(
   () => props.incident,
   (incident) => {
-    selectedStatus.value = incident?.status ?? 'pendiente'
-    selectedAssignee.value = ''
+    selectedStatus.value = incident?.status ?? 'reportado'
+    selectedAssignee.value = incident?.assignedTo ?? ''
+    resolutionNote.value = incident?.resolutionNote ?? ''
   },
   { immediate: true }
 )
 
-const fecha = computed(() => {
-  if (!props.incident) return ''
-  return new Date(props.incident.createdAt).toLocaleString('es-ES', {
+async function loadDetails(id: string): Promise<void> {
+  const [evidenceResult, historyResult] = await Promise.allSettled([
+    listEvidence(id),
+    getIncidentHistory(id),
+  ])
+  if (props.incident?.id !== id) return
+  evidence.value = evidenceResult.status === 'fulfilled' ? evidenceResult.value : []
+  history.value = historyResult.status === 'fulfilled' ? historyResult.value : []
+  detailsError.value =
+    evidenceResult.status === 'rejected' || historyResult.status === 'rejected'
+      ? 'No se pudo cargar la evidencia o el historial.'
+      : null
+}
+
+watch(
+  () => [props.incident?.id, props.incident?.status, props.incident?.assignedTo] as const,
+  ([id]) => {
+    if (id) void loadDetails(id)
+  },
+  { immediate: true }
+)
+
+const assignableStaff = computed(() => {
+  const incident = props.incident
+  if (!incident) return []
+  const role = incident.type === 'seguridad' ? 'seguridad' : 'ti'
+  const options = (props.staff ?? []).filter((person) => person.role === role)
+  const current = incident.assignedTo
+  if (current && !options.some((person) => person.id === current)) {
+    const person = props.staff?.find((item) => item.id === current)
+    if (person) return [...options, person]
+  }
+  return options
+})
+
+const statusOptions = computed<IncidentStatus[]>(() => {
+  const incident = props.incident
+  if (!incident) return []
+  if (incident.status === 'reportado') {
+    return ['reportado']
+  }
+  if (incident.status === 'asignado') {
+    return ['asignado', 'en_atencion', 'resuelto']
+  }
+  if (incident.status === 'en_atencion') {
+    return ['en_atencion', 'resuelto']
+  }
+  return ['resuelto']
+})
+
+const canEditStatus = computed(
+  () => Boolean(props.allowStatusChange) && props.incident?.status !== 'resuelto'
+)
+
+const canAssign = computed(
+  () =>
+    Boolean(props.allowAssign) &&
+    props.incident !== null &&
+    props.incident.status !== 'resuelto'
+)
+
+const canSelfAssign = computed(
+  () =>
+    Boolean(props.allowSelfAssign) &&
+    props.incident !== null &&
+    props.incident.status !== 'resuelto'
+)
+
+const needsResolutionNote = computed(() => selectedStatus.value === 'resuelto')
+const canSubmitStatus = computed(
+  () =>
+    selectedStatus.value !== props.incident?.status &&
+    (!needsResolutionNote.value || resolutionNote.value.trim().length > 0)
+)
+
+function submitStatus() {
+  if (!canSubmitStatus.value) return
+  emit('update-status', {
+    status: selectedStatus.value,
+    resolutionNote: needsResolutionNote.value ? resolutionNote.value.trim() : undefined,
+  })
+}
+
+const fecha = computed(() => (props.incident ? formatDate(props.incident.createdAt) : ''))
+
+function formatDate(value: string): string {
+  return new Date(value).toLocaleString('es-ES', {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
-})
+}
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && props.incident) emit('close')
@@ -95,7 +194,37 @@ watch(
             <span class="badge drawer__type">{{ typeLabels[incident.type] }}</span>
           </div>
 
-          <img v-if="incident.photoUrl" class="drawer__photo" :src="incident.photoUrl" :alt="`Foto de ${incident.code}`" />
+          <section class="drawer__evidence" aria-label="Evidencia fotográfica">
+            <h3>Evidencia</h3>
+            <ul class="drawer__gallery">
+              <li v-for="(item, index) in evidence" :key="item.id">
+                <a
+                  v-if="item.url"
+                  :href="item.url"
+                  target="_blank"
+                  rel="noopener"
+                  :aria-label="`Abrir evidencia ${index + 1} de ${incident.code}`"
+                >
+                  <img class="drawer__photo" :src="item.url" :alt="`Evidencia ${index + 1} de ${incident.code}`" />
+                </a>
+                <span v-if="item.caption" class="text-muted drawer__caption">{{ item.caption }}</span>
+              </li>
+              <li v-if="evidence.length === 0 && incident.photoUrl">
+                <a
+                  :href="incident.photoUrl"
+                  target="_blank"
+                  rel="noopener"
+                  :aria-label="`Abrir foto de ${incident.code}`"
+                >
+                  <img class="drawer__photo" :src="incident.photoUrl" :alt="`Foto de ${incident.code}`" />
+                </a>
+              </li>
+            </ul>
+            <p v-if="evidence.length === 0 && !incident.photoUrl" class="text-muted drawer__hint">
+              Sin fotos adjuntas.
+            </p>
+            <p v-if="detailsError" class="drawer__hint" role="status">{{ detailsError }}</p>
+          </section>
 
           <p v-if="incident.description" class="drawer__desc">{{ incident.description }}</p>
           <p v-else class="text-muted drawer__desc">Sin descripción.</p>
@@ -124,47 +253,92 @@ watch(
           </dl>
 
           <section
-            v-if="allowStatusChange || allowAssign || allowSelfAssign"
+            v-if="canEditStatus || canAssign || canSelfAssign"
             class="drawer__actions"
             aria-label="Acciones sobre la incidencia"
           >
-            <div v-if="allowStatusChange" class="drawer__field">
+            <div v-if="canEditStatus" class="drawer__field">
               <label :for="`drawer-status-${incident.id}`">Estado</label>
               <select
                 :id="`drawer-status-${incident.id}`"
                 v-model="selectedStatus"
-                @change="emit('update-status', selectedStatus)"
+                :disabled="statusOptions.length < 2"
               >
-                <option value="pendiente">Pendiente</option>
-                <option value="en_proceso">En proceso</option>
-                <option value="resuelto">Resuelto</option>
-                <option value="falsa_alarma">Falsa alarma</option>
+                <option v-for="option in statusOptions" :key="option" :value="option">
+                  {{ STATUS_LABELS[option] }}
+                </option>
               </select>
+
+              <template v-if="needsResolutionNote">
+                <label :for="`drawer-note-${incident.id}`">Nota de resolución</label>
+                <textarea
+                  :id="`drawer-note-${incident.id}`"
+                  v-model="resolutionNote"
+                  :disabled="isLicenseReadOnly"
+                  class="drawer__textarea"
+                  rows="3"
+                  placeholder="Describe qué se hizo y con qué resultado."
+                ></textarea>
+                <p v-if="!resolutionNote.trim()" class="drawer__hint">
+                  La nota es obligatoria para cerrar el reporte.
+                </p>
+              </template>
+
+              <button
+                v-if="selectedStatus !== incident.status"
+                class="btn"
+                type="button"
+                :disabled="isLicenseReadOnly || !canSubmitStatus"
+                @click="submitStatus"
+              >
+                Guardar estado
+              </button>
             </div>
 
-            <div v-if="allowAssign" class="drawer__field">
-              <label :for="`drawer-assign-${incident.id}`">Asignar a</label>
+            <div v-if="canAssign" class="drawer__field">
+              <label :for="`drawer-assign-${incident.id}`">Responsable</label>
               <select
                 :id="`drawer-assign-${incident.id}`"
                 v-model="selectedAssignee"
-                @change="selectedAssignee && emit('assign', selectedAssignee)"
+                :disabled="isLicenseReadOnly"
+                @change="emit('assign', selectedAssignee)"
               >
-                <option value="">Sin asignar</option>
-                <option v-for="person in staff" :key="person.id" :value="person.id">
+                <option value="" :disabled="incident.status === 'en_atencion'">Sin asignar</option>
+                <option v-for="person in assignableStaff" :key="person.id" :value="person.id">
                   {{ person.name }}
                 </option>
               </select>
             </div>
 
             <button
-              v-if="allowSelfAssign"
+              v-if="canSelfAssign"
               class="btn btn--ghost"
               type="button"
+              :disabled="isLicenseReadOnly"
               @click="emit('self-assign')"
             >
               Asignarme
             </button>
           </section>
+
+          <section class="drawer__history" aria-label="Historial de estados">
+            <h3>Historial</h3>
+            <p v-if="history.length === 0" class="text-muted drawer__hint">Sin cambios registrados.</p>
+            <ol v-else class="drawer__timeline">
+              <li v-for="entry in history" :key="entry.id">
+                <strong>{{ STATUS_LABELS[entry.toStatus] ?? entry.toStatus }}</strong>
+                <span class="text-muted">
+                  {{ formatDate(entry.createdAt) }} · {{ entry.changedByName ?? 'Sistema' }}
+                  <template v-if="entry.assignedToName">· {{ entry.assignedToName }}</template>
+                </span>
+                <p v-if="entry.note">{{ entry.note }}</p>
+              </li>
+            </ol>
+          </section>
+
+          <div v-if="incident.resolutionNote" class="drawer__resolution">
+            <strong>Nota de resolución:</strong> {{ incident.resolutionNote }}
+          </div>
 
           <footer class="drawer__footer">
             <router-link
@@ -272,6 +446,66 @@ watch(
   border: 1px solid var(--border);
 }
 
+.drawer__evidence h3,
+.drawer__history h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.drawer__gallery {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drawer__gallery li {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.drawer__gallery .drawer__photo {
+  max-height: 140px;
+}
+
+.drawer__caption {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.drawer__timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer__timeline li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.drawer__timeline span {
+  font-size: 11px;
+}
+
+.drawer__timeline p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .drawer__desc {
   margin: 0;
   font-size: 14px;
@@ -329,13 +563,30 @@ watch(
   color: var(--text-muted);
 }
 
-.drawer__field select {
+.drawer__field select,
+.drawer__textarea {
   background: var(--input-solid, var(--bg-card));
   color: var(--text);
   border: 1px solid var(--input-border);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.drawer__hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.drawer__resolution {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .drawer__footer {

@@ -52,6 +52,14 @@ function relTime(iso: string): string {
             <span class="text-muted notification__time">{{ relTime(n.createdAt) }}</span>
           </div>
           <p class="notification__msg">{{ n.message }}</p>
+          <RouterLink
+            v-if="n.relatedMaintenanceScheduleId"
+            class="notification__link"
+            to="/maintenance"
+            @click.stop="store.markOne(n.id)"
+          >
+            Abrir mantenimiento
+          </RouterLink>
         </div>
       </article>
 
@@ -119,6 +127,13 @@ function relTime(iso: string): string {
 .notification__msg {
   margin: 4px 0 0;
   color: var(--text-muted);
+  font-size: 13px;
+}
+
+.notification__link {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--accent);
   font-size: 13px;
 }
 

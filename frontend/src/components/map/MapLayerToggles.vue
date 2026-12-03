@@ -14,6 +14,7 @@ const options: { key: MapLayerGroup; label: string; hint: string }[] = [
   { key: 'incidents', label: 'Incidencias', hint: 'Puntos con agrupación automática' },
   { key: 'heat', label: 'Mapa de calor', hint: 'Concentración por prioridad' },
   { key: 'panics', label: 'Pánico', hint: 'Alertas activas en tiempo real' },
+  { key: 'riskZones', label: 'Zonas de riesgo (IA)', hint: 'Puntos calientes detectados' },
 ]
 
 function toggle(key: MapLayerGroup, checked: boolean): void {

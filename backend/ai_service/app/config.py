@@ -21,10 +21,13 @@ class Settings(BaseSettings):
     supabase_jwt_issuer: str = ""
     supabase_jwt_audience: str = "authenticated"
 
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.2:3b"
-    ollama_vision_model: str = ""
-    ollama_timeout_seconds: float = 25.0
+    anthropic_api_key: str = ""
+    claude_api_key: str = ""
+    claude_base_url: str = "https://api.anthropic.com/v1"
+    claude_model: str = "claude-3-5-haiku-latest"
+    claude_vision_model: str = ""
+    claude_timeout_seconds: float = 25.0
+    claude_version: str = "2023-06-01"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_incidents: int = 800
@@ -33,6 +36,10 @@ class Settings(BaseSettings):
     hotspot_min_incidents: int = 3
     ai_host: str = "127.0.0.1"
     ai_port: int = 8001
+
+    @property
+    def resolved_claude_api_key(self) -> str:
+        return self.claude_api_key or self.anthropic_api_key
 
     @property
     def rest_url(self) -> str:

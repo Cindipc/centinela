@@ -5,6 +5,8 @@ import { useIncidentsStore } from '@/stores/incidents'
 import { getEquipmentItem } from '@backend/api/equipmentApi'
 import IncidentSummary from '@/components/queues/IncidentSummary.vue'
 import IncidentActions from '@/components/queues/IncidentActions.vue'
+import IncidentHistory from '@/components/queues/IncidentHistory.vue'
+import IncidentEvidenceGallery from '@/components/incidents/IncidentEvidenceGallery.vue'
 import { STATUS_LABELS } from '@/composables/useIncidentQueue'
 import type { Equipment, EquipmentStatus, Incident, IncidentStatus } from '@backend/types'
 
@@ -93,6 +95,7 @@ const categoryLabels: Record<string, string> = {
       <div class="ticket__main">
         <IncidentSummary :incident="incident" />
         <IncidentActions :incident="incident" :staff="store.staff" :busy="saving" @save="save" />
+        <IncidentEvidenceGallery :incident-id="incident.id" :refresh-key="incident.updatedAt" />
       </div>
 
       <aside class="ticket__side">
@@ -134,6 +137,8 @@ const categoryLabels: Record<string, string> = {
             {{ incident.equipmentId ? 'No se pudo cargar el equipo.' : 'Este ticket no está asociado a un equipo del inventario.' }}
           </p>
         </section>
+
+        <IncidentHistory :incident-id="incident.id" :refresh-key="incident.updatedAt" />
 
         <section class="card ticket__card">
           <h2 class="ticket__card-title">Incidencias previas del equipo ({{ history.length }})</h2>

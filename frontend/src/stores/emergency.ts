@@ -111,6 +111,14 @@ export const useEmergencyStore = defineStore('emergency', () => {
     unsubscribePanics = null
   }
 
+  function clearSession() {
+    stopPanics()
+    contacts.value = []
+    panicAlerts.value = []
+    loading.value = false
+    sending.value = false
+  }
+
   return {
     contacts,
     panicAlerts,
@@ -126,5 +134,6 @@ export const useEmergencyStore = defineStore('emergency', () => {
     closePanic,
     listenPanics,
     stopPanics,
+    clearSession,
   }
 })

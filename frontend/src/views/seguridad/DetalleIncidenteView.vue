@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { useIncidentsStore } from '@/stores/incidents'
 import IncidentSummary from '@/components/queues/IncidentSummary.vue'
 import IncidentActions from '@/components/queues/IncidentActions.vue'
+import IncidentHistory from '@/components/queues/IncidentHistory.vue'
+import IncidentEvidenceGallery from '@/components/incidents/IncidentEvidenceGallery.vue'
 import { STATUS_LABELS } from '@/composables/useIncidentQueue'
 import type { Incident, IncidentStatus } from '@backend/types'
 
@@ -57,7 +59,11 @@ async function save(patch: { status?: IncidentStatus; resolutionNote?: string | 
 
     <div v-if="incident" class="detalle__grid">
       <IncidentSummary :incident="incident" />
-      <IncidentActions :incident="incident" :staff="store.staff" :busy="saving" @save="save" />
+      <div class="detalle__side">
+        <IncidentActions :incident="incident" :staff="store.staff" :busy="saving" @save="save" />
+        <IncidentEvidenceGallery :incident-id="incident.id" :refresh-key="incident.updatedAt" />
+        <IncidentHistory :incident-id="incident.id" :refresh-key="incident.updatedAt" />
+      </div>
     </div>
 
     <div v-else-if="store.loading" class="text-muted">Cargando incidente...</div>
@@ -86,6 +92,12 @@ async function save(patch: { status?: IncidentStatus; resolutionNote?: string | 
   grid-template-columns: 1.5fr 1fr;
   gap: 16px;
   align-items: start;
+}
+
+.detalle__side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .detalle__error {

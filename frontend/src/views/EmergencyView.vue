@@ -15,9 +15,7 @@ onMounted(() => {
 const critical = computed(() =>
   store.incidents.filter(
     (i) =>
-      i.priority === 'critical' &&
-      i.status !== 'resuelto' &&
-      i.status !== 'falsa_alarma'
+      i.priority === 'critical' && i.status !== 'resuelto'
   )
 )
 

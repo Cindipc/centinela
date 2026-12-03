@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useAuth } from '@/composables/useAuth'
 import { useIncidentsStore } from '@/stores/incidents'
 import { useIncidentAi } from '@/composables/useIncidentAi'
 import { analyzeIncidentImage } from '@backend/api/aiApi'
+import { uploadEvidenceFiles } from '@backend/api/evidenceApi'
+import EvidenceFileInput from '@/components/incidents/EvidenceFileInput.vue'
 import { compressImageFile } from '@/utils/imageFile'
 import type { ImageAnalysis, IncidentInput, IncidentPriority, IncidentType } from '@backend/types'
 
 const router = useRouter()
+const { isLicenseReadOnly } = useAuth()
 const store = useIncidentsStore()
 const {
   configured: aiConfigured,
@@ -54,8 +58,7 @@ const form = reactive<IncidentInput>({
   priority: 'medium',
 })
 
-const photo = ref<File | null>(null)
-const photoPreview = ref<string | null>(null)
+const evidenceFiles = ref<File[]>([])
 const sending = ref(false)
 const error = ref<string | null>(null)
 const sent = ref(false)
@@ -89,12 +92,13 @@ function applySuggestion() {
 }
 
 async function analyzePhoto() {
-  if (!photo.value) return
+  const photo = evidenceFiles.value[0]
+  if (!photo) return
   analyzingPhoto.value = true
   photoError.value = null
   photoAnalysis.value = null
   try {
-    const image = await compressImageFile(photo.value)
+    const image = await compressImageFile(photo)
     const result = await analyzeIncidentImage({
       type: form.type,
       imageBase64: image.base64,
@@ -124,14 +128,6 @@ function onTypeChange() {
   form.category = ''
 }
 
-function onPhoto(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0] ?? null
-  photo.value = file
-  photoPreview.value = file ? URL.createObjectURL(file) : null
-  photoAnalysis.value = null
-  photoError.value = null
-}
-
 /** La ubicación del reporte es opcional: no bloquea el envío si el permiso se deniega. */
 function currentPosition(): Promise<GeolocationPosition | null> {
   return new Promise((resolve) => {
@@ -148,17 +144,27 @@ function currentPosition(): Promise<GeolocationPosition | null> {
 }
 
 async function submit() {
+  if (isLicenseReadOnly.value) {
+    error.value = 'La licencia de tu universidad no permite registrar reportes en este momento.'
+    return
+  }
   error.value = null
   sent.value = false
   sending.value = true
   try {
     const position = await currentPosition()
-    const photoUrl = photo.value ? await store.attachPhoto(photo.value) : undefined
-    await store.addIncident({
+    const created = await store.addIncident({
       ...form,
-      photoUrl,
       location: position ? { lat: position.coords.latitude, lng: position.coords.longitude } : null,
+      locationSource: position ? 'gps' : undefined,
+      locationAccuracyM: position ? Math.round(position.coords.accuracy) : undefined,
     })
+    if (evidenceFiles.value.length) {
+      const result = await uploadEvidenceFiles(created.id, evidenceFiles.value)
+      if (result.errors.length) {
+        error.value = `Reporte ${created.code} creado. Algunas fotos no se subieron: ${result.errors.join(' ')}`
+      }
+    }
     sent.value = true
     setTimeout(() => router.push({ path: '/mis-reportes' }), 1100)
   } catch (e) {
@@ -179,9 +185,13 @@ async function submit() {
     </header>
 
     <form class="card report" @submit.prevent="submit">
+      <p v-if="isLicenseReadOnly" class="report__error" role="status">
+        Servicio en modo de solo lectura: no se pueden registrar reportes.
+      </p>
       <p v-if="sent" class="report__ok">✓ Reporte registrado. Redirigiendo a tus reportes...</p>
       <p v-if="error" class="report__error">{{ error }}</p>
 
+      <fieldset class="report__fields" :disabled="isLicenseReadOnly || sending">
       <div class="report__types">
         <label class="type" :class="{ 'type--active': form.type === 'seguridad' }">
           <input v-model="form.type" type="radio" value="seguridad" @change="onTypeChange" />
@@ -243,14 +253,20 @@ async function submit() {
         </select>
       </label>
 
-      <label class="field">
-        <span>Foto (opcional)</span>
-        <input type="file" accept="image/*" capture="environment" @change="onPhoto" />
-      </label>
+      <EvidenceFileInput v-model="evidenceFiles" :disabled="isLicenseReadOnly || sending" />
+      <p class="text-muted report__location-hint">
+        Solicitaremos permiso para obtener tu ubicación al enviar el reporte.
+        Si no autorizas el GPS, puedes elegir un punto manualmente en
+        <button
+          class="report__map-link"
+          type="button"
+          @click="router.push({ path: '/mapa', query: { report: '1' } })"
+        >
+          el mapa del campus
+        </button>.
+      </p>
 
-      <img v-if="photoPreview" :src="photoPreview" alt="Vista previa" class="report__preview" />
-
-      <section v-if="aiConfigured && photo" class="ai-panel">
+      <section v-if="aiConfigured && evidenceFiles.length" class="ai-panel">
         <div class="ai-panel__head">
           <div>
             <strong>Análisis de la foto (opcional)</strong>
@@ -279,7 +295,7 @@ async function submit() {
             <li v-for="item in photoAnalysis.safetyConcerns" :key="item">{{ item }}</li>
           </ul>
           <button
-            v-if="photoAnalysis.source === 'ollama'"
+            v-if="photoAnalysis.source === 'claude' || photoAnalysis.source === 'ollama'"
             type="button"
             class="btn btn--ghost btn--small"
             @click="applyPhotoSuggestion"
@@ -326,9 +342,11 @@ async function submit() {
         </div>
       </section>
 
+      </fieldset>
+
       <footer class="report__foot">
         <button type="button" class="btn btn--ghost" @click="router.back()">Cancelar</button>
-        <button type="submit" class="btn" :disabled="sending">
+        <button type="submit" class="btn" :disabled="isLicenseReadOnly || sending">
           {{ sending ? 'Enviando...' : 'Enviar reporte' }}
         </button>
       </footer>
@@ -343,6 +361,16 @@ async function submit() {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.report__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .report__types {
@@ -420,13 +448,6 @@ async function submit() {
   box-shadow: 0 0 0 3px rgba(47, 224, 234, 0.16), 0 0 18px rgba(47, 224, 234, 0.22);
 }
 
-.report__preview {
-  max-width: 220px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  align-self: flex-start;
-}
-
 .report__foot {
   display: flex;
   justify-content: flex-end;
@@ -441,6 +462,19 @@ async function submit() {
   border: 1px solid rgba(85, 224, 176, 0.4);
   color: var(--success);
   font-size: 14px;
+}
+
+.report__location-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.report__map-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .ai-panel {

@@ -12,8 +12,15 @@ const store = useIncidentsStore()
 const { user } = useAuth()
 
 // Cola de TI: solo incidents.type = 'equipo' (RLS lo refuerza).
-const { items, zoneFilter, statusFilter, hideClosed, pendingCount, inProgressCount, unassignedCount } =
-  useIncidentQueue('equipo')
+const {
+  items,
+  zoneFilter,
+  statusFilter,
+  hideClosed,
+  reportedCount,
+  inAttentionCount,
+  unassignedCount,
+} = useIncidentQueue('equipo')
 
 onMounted(() => {
   store.fetchIncidentsByType('equipo')
@@ -36,7 +43,7 @@ function open(incident: Incident) {
       <div>
         <h1>Cola de tickets</h1>
         <p class="text-muted">
-          {{ pendingCount }} pendientes · {{ inProgressCount }} en proceso · {{ unassignedCount }} sin asignar
+          {{ reportedCount }} reportados · {{ inAttentionCount }} en atención · {{ unassignedCount }} sin asignar
         </p>
       </div>
     </header>

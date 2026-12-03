@@ -24,8 +24,8 @@ from .models import (
     PatternsRequest,
     SuggestRequest,
 )
-from .ollama import analyze_image_with_ollama, suggest_with_ollama
-from .rules import merge_ollama_suggestion, rule_suggestion
+from .claude import analyze_image_with_claude, suggest_with_claude
+from .rules import merge_claude_suggestion, rule_suggestion
 from .supabase import SupabaseError, SupabaseRepository
 
 logging.basicConfig(level=logging.INFO)
@@ -72,10 +72,23 @@ async def health() -> dict:
         "time": datetime.now(timezone.utc).isoformat(),
         "supabase_configured": bool(settings.supabase_url and settings.supabase_service_role_key),
         "jwt_configured": bool(settings.supabase_jwt_secret or settings.resolved_jwks_url),
-        "ollama_configured": bool(settings.ollama_url and settings.ollama_model),
-        "ollama_vision_configured": bool(
-            settings.ollama_url and settings.ollama_vision_model
+        "claude_configured": bool(settings.resolved_claude_api_key),
+        "claude_model": settings.claude_model,
+        "claude_vision_configured": bool(
+            settings.resolved_claude_api_key and settings.claude_vision_model
         ),
+        "services": [
+            {"name": "python", "status": "ok", "version": "1.0.0"},
+            {
+                "name": "claude",
+                "status": "ok" if settings.resolved_claude_api_key else "degraded",
+                "detail": (
+                    "Claude configurado"
+                    if settings.resolved_claude_api_key
+                    else "Falta ANTHROPIC_API_KEY"
+                ),
+            },
+        ],
     }
 
 
@@ -122,7 +135,7 @@ async def suggest_incident(
 ) -> IncidentSuggestion:
     await resolve_organization(body.organizationId, auth, repo)
     fallback = rule_suggestion(body.type, body.title, body.description, body.zone)
-    payload = await suggest_with_ollama(
+    payload = await suggest_with_claude(
         get_settings(),
         request.app.state.http,
         incident_type=body.type,
@@ -131,7 +144,7 @@ async def suggest_incident(
         zone=body.zone,
     )
     if payload:
-        return merge_ollama_suggestion(fallback, payload)
+        return merge_claude_suggestion(fallback, payload)
     return fallback
 
 
@@ -144,12 +157,13 @@ async def analyze_image(
 ) -> ImageAnalysis:
     await resolve_organization(body.organizationId, auth, repo)
     fallback = rule_suggestion(body.type, "Foto de incidencia", body.description or "", None)
-    payload = await analyze_image_with_ollama(
+    payload = await analyze_image_with_claude(
         get_settings(),
         request.app.state.http,
         incident_type=body.type,
         description=body.description,
         image_base64=body.image_base64,
+        media_type=body.media_type,
     )
     if not payload:
         return ImageAnalysis(
@@ -182,7 +196,7 @@ async def analyze_image(
         observations=string_list(payload.get("observations")),
         safetyConcerns=string_list(payload.get("safetyConcerns")),
         confidence=confidence,
-        source="ollama",
+        source="claude",
     )
 
 

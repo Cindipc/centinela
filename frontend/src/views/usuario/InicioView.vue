@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useIncidentsStore } from '@/stores/incidents'
 import { useEmergencyStore } from '@/stores/emergency'
 import { useAuth } from '@/composables/useAuth'
-import { ageLabel } from '@/composables/useIncidentQueue'
+import { ageLabel, isIncidentOpen, STATUS_LABELS } from '@/composables/useIncidentQueue'
 import type { Incident } from '@backend/types'
 
 const store = useIncidentsStore()
@@ -25,9 +25,7 @@ const feed = computed<Incident[]>(() =>
   )
 )
 
-const openMine = computed(
-  () => feed.value.filter((i) => i.status === 'pendiente' || i.status === 'en_proceso').length
-)
+const openMine = computed(() => feed.value.filter((i) => isIncidentOpen(i.status)).length)
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -66,10 +64,12 @@ const greeting = computed(() => {
           v-for="incident in feed"
           :key="incident.id"
           class="card feed"
-          :class="{ 'feed--open': incident.status === 'pendiente' || incident.status === 'en_proceso' }"
+          :class="{ 'feed--open': isIncidentOpen(incident.status) }"
         >
           <div class="feed__head">
-            <span class="badge" :class="`status--${incident.status}`">{{ incident.status }}</span>
+            <span class="badge" :class="`status--${incident.status}`">
+              {{ STATUS_LABELS[incident.status] }}
+            </span>
             <span class="text-muted feed__age">{{ ageLabel(incident.createdAt) }}</span>
           </div>
           <h3 class="feed__title">{{ incident.title }}</h3>

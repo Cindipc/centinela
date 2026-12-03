@@ -5,12 +5,15 @@ import IncidentTable from '@/components/incidents/IncidentTable.vue'
 import IncidentFormModal from '@/components/incidents/IncidentFormModal.vue'
 import IncidentCard from '@/components/incidents/IncidentCard.vue'
 import type { Incident, IncidentInput } from '@backend/types'
+import { useAuth } from '@/composables/useAuth'
 
 const store = useIncidentsStore()
+const { isLicenseReadOnly } = useAuth()
 
 const showForm = ref(false)
 const selected = ref<Incident | null>(null)
 const editing = ref<Incident | null>(null)
+const error = ref<string | null>(null)
 
 onMounted(() => {
   store.fetchIncidents()
@@ -28,16 +31,17 @@ function openEdit(incident: Incident) {
 }
 
 async function handleSave(data: IncidentInput, id?: string) {
-  if (id) {
-    await store.update(id, data)
-  } else {
-    await store.addIncident(data)
+  error.value = null
+  try {
+    if (id) {
+      await store.update(id, data)
+    } else {
+      await store.addIncident(data)
+    }
+    showForm.value = false
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'No se pudo guardar la incidencia.'
   }
-  showForm.value = false
-}
-
-async function handleChangeStatus(incident: Incident, status: Incident['status']) {
-  await store.update(incident.id, { status })
 }
 </script>
 
@@ -49,15 +53,13 @@ async function handleChangeStatus(incident: Incident, status: Incident['status']
         <p class="text-muted">{{ store.openCount }} abiertas · {{ store.incidents.length }} totales</p>
       </div>
       <div class="page-header__actions">
-        <button class="btn" @click="openCreate">+ Nueva incidencia</button>
+        <button class="btn" :disabled="isLicenseReadOnly" @click="openCreate">+ Nueva incidencia</button>
       </div>
     </header>
 
-    <IncidentTable
-      :incidents="store.filteredIncidents"
-      @select="openEdit"
-      @change-status="handleChangeStatus"
-    />
+    <p v-if="error" class="card incidents__error" role="alert">{{ error }}</p>
+
+    <IncidentTable :incidents="store.filteredIncidents" @select="openEdit" />
 
     <IncidentFormModal
       :show="showForm"
@@ -81,6 +83,14 @@ async function handleChangeStatus(incident: Incident, status: Incident['status']
 </template>
 
 <style scoped>
+.incidents__error {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  color: var(--danger);
+  border-color: rgba(255, 122, 136, 0.45);
+  font-size: 13px;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

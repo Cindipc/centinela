@@ -2,6 +2,7 @@ import { getSupabase } from '../supabase/client'
 import { findZoneIdByName } from './zonesApi'
 import { EQUIPMENT_SELECT, mapEquipment } from './mappers'
 import type { Equipment, EquipmentInput } from '../types'
+import { assertLicenseWritable } from '../utils/licenseAccess'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -38,6 +39,7 @@ export async function getEquipmentItem(id: string): Promise<Equipment | null> {
 }
 
 export async function createEquipment(input: EquipmentInput): Promise<Equipment> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const zoneId = await findZoneIdByName(input.zone)
   const assignedToId = await resolveProfileId(input.assignedTo)
@@ -59,6 +61,7 @@ export async function createEquipment(input: EquipmentInput): Promise<Equipment>
 }
 
 export async function updateEquipment(id: string, patch: Partial<Equipment>): Promise<Equipment> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const dbPatch: Record<string, unknown> = {}
 
@@ -80,6 +83,7 @@ export async function updateEquipment(id: string, patch: Partial<Equipment>): Pr
 }
 
 export async function deleteEquipment(id: string): Promise<void> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const { error } = await supabase.from('equipment').delete().eq('id', id)
   if (error) throw error

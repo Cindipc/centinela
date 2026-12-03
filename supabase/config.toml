@@ -1,0 +1,14 @@
+[functions.create-user]
+verify_jwt = true
+
+[functions.create-organization]
+verify_jwt = true
+
+[functions.list-admins]
+verify_jwt = true
+
+[functions.reset-user-password]
+verify_jwt = true
+
+[functions.delete-user]
+verify_jwt = true

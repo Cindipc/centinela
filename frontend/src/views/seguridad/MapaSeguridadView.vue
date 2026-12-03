@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useIncidentsStore } from '@/stores/incidents'
-import { ageLabel } from '@/composables/useIncidentQueue'
+import { ageLabel, isIncidentOpen } from '@/composables/useIncidentQueue'
 import IncidentMap, { type MapPin } from '@/components/map/IncidentMap.vue'
 import type { Incident } from '@backend/types'
 
@@ -13,7 +13,7 @@ const store = useIncidentsStore()
 const active = computed<Incident[]>(() =>
   store
     .byType('seguridad')
-    .filter((i) => i.status === 'pendiente' || i.status === 'en_proceso')
+    .filter((i) => isIncidentOpen(i.status))
     .filter((i) => !zoneFilter.value || i.zoneId === zoneFilter.value)
 )
 

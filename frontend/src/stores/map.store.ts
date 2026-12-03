@@ -37,7 +37,7 @@ const RANGE_MS: Record<Exclude<MapTimeRange, 'all'>, number> = {
 }
 
 const TYPES: IncidentType[] = ['seguridad', 'equipo']
-const STATUSES: IncidentStatus[] = ['pendiente', 'en_proceso', 'resuelto', 'falsa_alarma']
+const STATUSES: IncidentStatus[] = ['reportado', 'asignado', 'en_atencion', 'resuelto']
 const PRIORITIES: IncidentPriority[] = ['low', 'medium', 'high', 'critical']
 const RANGES: MapTimeRange[] = ['all', '24h', '7d', '30d']
 

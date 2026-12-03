@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.rules import infer_category, infer_priority, merge_ollama_suggestion, rule_suggestion
+from app.rules import infer_category, infer_priority, merge_claude_suggestion, rule_suggestion
 
 
 def test_infer_security_category() -> None:
@@ -23,9 +23,9 @@ def test_rule_suggestion_never_closes_incident() -> None:
     assert all("cerrar" not in action.lower() for action in suggestion.recommendedActions)
 
 
-def test_merge_ollama_validates_priority() -> None:
+def test_merge_claude_validates_priority() -> None:
     fallback = rule_suggestion("equipo", "Proyector sin imagen", "", None)
-    merged = merge_ollama_suggestion(
+    merged = merge_claude_suggestion(
         fallback,
         {
             "category": "Hardware",
@@ -37,6 +37,6 @@ def test_merge_ollama_validates_priority() -> None:
             "confidence": 4,
         },
     )
-    assert merged.source == "ollama"
+    assert merged.source == "claude"
     assert merged.priority == fallback.priority
     assert merged.confidence == 0.95

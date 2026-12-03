@@ -1,19 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useCampusMap, type CampusMapController, type EditableZone } from '@/composables/useCampusMap'
-import { useLeafletCampusMap } from '@/composables/useLeafletCampusMap'
 import { useTheme } from '@/composables/useTheme'
 import {
   countOpenByZone,
   incidentsToGeoJson,
   isUsablePoint,
-  riskZonesToGeoJson,
   zonesToGeoJson,
   activePanicsWithCoords,
+  EMPTY_FEATURE_COLLECTION,
   type MapFeatureCollection,
 } from '@backend/utils/mapGeo'
 import type { LayerVisibility } from '@backend/config/map'
-import type { GeoPoint, Incident, PanicAlert, RiskZone, Zone } from '@backend/types'
+import type { GeoPoint, Incident, PanicAlert, Zone } from '@backend/types'
 
 const props = withDefaults(
   defineProps<{
@@ -28,15 +27,12 @@ const props = withDefaults(
     zoneEditing: boolean
     /** Centro de la universidad activa. */
     center?: GeoPoint | null
-    /** Zonas de riesgo calculadas por la IA. */
-    riskZones?: RiskZone[]
-    /** Capa de zonas de riesgo visible. */
-    showRiskZones?: boolean
+    /** Zonas de riesgo calculadas por la IA (polígonos GeoJSON). */
+    riskZones?: MapFeatureCollection
   }>(),
   {
     center: null,
-    riskZones: () => [],
-    showRiskZones: true,
+    riskZones: () => EMPTY_FEATURE_COLLECTION,
   }
 )
 
@@ -49,10 +45,6 @@ const emit = defineEmits<{
 
 const { theme } = useTheme()
 
-const token = (import.meta.env.VITE_MAPBOX_TOKEN as string | undefined) ?? ''
-/** Solo tokens públicos de Mapbox válidos; si falta, se usa Leaflet/OSM. */
-const hasMapboxToken = computed(() => /^pk\.[A-Za-z0-9._-]{20,}$/.test(token.trim()))
-
 const container = ref<HTMLElement | null>(null)
 const controller = shallowRef<CampusMapController | null>(null)
 
@@ -60,7 +52,6 @@ const zonesGeo = computed<MapFeatureCollection>(() =>
   zonesToGeoJson(props.zones, countOpenByZone(props.incidents))
 )
 const incidentsGeo = computed<MapFeatureCollection>(() => incidentsToGeoJson(props.incidents))
-const riskZonesGeo = computed<MapFeatureCollection>(() => riskZonesToGeoJson(props.riskZones))
 const panicsVisible = computed<PanicAlert[]>(() => activePanicsWithCoords(props.panics))
 
 const editableZones = computed<EditableZone[]>(() =>
@@ -74,8 +65,8 @@ function syncData(): void {
   if (!current) return
   current.setZones(zonesGeo.value)
   current.setIncidents(incidentsGeo.value)
-  current.setRiskZones(riskZonesGeo.value)
-  current.setRiskZonesVisible(props.showRiskZones)
+  current.setRiskZones(props.riskZones)
+  current.setRiskZonesVisible(props.visibility.riskZones)
   current.setPanics(panicsVisible.value)
   current.setVisibility(props.visibility)
   current.setBaseStyle(props.satellite)
@@ -93,9 +84,7 @@ onMounted(() => {
     onPickPoint: (point: GeoPoint) => emit('pick-point', point),
     onZoneMove: (zoneId: string, point: GeoPoint) => emit('zone-move', zoneId, point),
   }
-  const instance = hasMapboxToken.value
-    ? useCampusMap({ ...shared, token: token.trim() })
-    : useLeafletCampusMap(shared)
+  const instance = useCampusMap(shared)
   controller.value = instance
   syncData()
   watch(
@@ -111,9 +100,12 @@ onMounted(() => {
 
 watch(zonesGeo, (value) => controller.value?.setZones(value))
 watch(incidentsGeo, (value) => controller.value?.setIncidents(value))
-watch(riskZonesGeo, (value) => controller.value?.setRiskZones(value))
 watch(
-  () => props.showRiskZones,
+  () => props.riskZones,
+  (value) => controller.value?.setRiskZones(value)
+)
+watch(
+  () => props.visibility.riskZones,
   (value) => controller.value?.setRiskZonesVisible(value)
 )
 watch(panicsVisible, (value) => controller.value?.setPanics(value))
@@ -154,24 +146,12 @@ defineExpose({
   <div class="map-canvas">
     <div ref="container" class="map-canvas__map" data-testid="campus-map"></div>
 
-    <!-- Sin token de Mapbox el mapa real se muestra con Leaflet + OpenStreetMap. -->
-    <div v-if="!hasMapboxToken" class="map-canvas__banner" role="status">
-      <strong>Modo local · OpenStreetMap</strong>
-      <span>
-        Añade <code>VITE_MAPBOX_TOKEN</code> en <code>frontend/.env</code> para usar Mapbox
-        (satélite y edificios 3D).
-      </span>
-    </div>
-
-    <div v-if="hasMapboxToken && controller?.error.value" class="map-canvas__state card" role="alert">
-      <h3>No se pudo cargar Mapbox</h3>
+    <div v-if="controller?.error.value" class="map-canvas__state card" role="alert">
+      <h3>No se pudo cargar el mapa</h3>
       <p class="text-muted">{{ controller.error.value }}</p>
     </div>
 
-    <div
-      v-else-if="hasMapboxToken && controller && !controller.ready.value"
-      class="map-canvas__state card"
-    >
+    <div v-else-if="controller && !controller.ready.value" class="map-canvas__state card">
       <h3>Cargando mapa…</h3>
       <p class="text-muted">Preparando capas del campus.</p>
     </div>
@@ -195,29 +175,6 @@ defineExpose({
   position: absolute;
   inset: 0;
   z-index: 1;
-}
-
-.map-canvas__banner {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 6;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  max-width: min(480px, calc(100% - 20px));
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--panel-solid, rgba(3, 18, 25, 0.9));
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-size: 11px;
-  box-shadow: var(--shadow-card);
-}
-
-.map-canvas__banner strong {
-  color: var(--accent);
 }
 
 .map-canvas__state {
@@ -334,34 +291,34 @@ defineExpose({
   white-space: nowrap;
 }
 
-/* Ajuste de controles Mapbox al tema de la app */
-.mapboxgl-ctrl-group {
+/* Ajuste de controles MapLibre al tema de la app */
+.maplibregl-ctrl-group {
   background: var(--panel-solid) !important;
   border: 1px solid var(--border) !important;
 }
 
-.mapboxgl-ctrl-group button {
+.maplibregl-ctrl-group button {
   background: transparent !important;
 }
 
-.mapboxgl-ctrl-group button + button {
+.maplibregl-ctrl-group button + button {
   border-top-color: var(--border) !important;
 }
 
-.mapboxgl-ctrl button .mapboxgl-ctrl-icon {
+.maplibregl-ctrl button .maplibregl-ctrl-icon {
   filter: none;
 }
 
-:root[data-theme='light'] .mapboxgl-ctrl button .mapboxgl-ctrl-icon {
+:root[data-theme='light'] .maplibregl-ctrl button .maplibregl-ctrl-icon {
   filter: invert(1) hue-rotate(180deg);
 }
 
-.mapboxgl-ctrl-attrib {
+.maplibregl-ctrl-attrib {
   background: var(--panel-solid) !important;
   color: var(--text-muted) !important;
 }
 
-.mapboxgl-ctrl-attrib a {
+.maplibregl-ctrl-attrib a {
   color: var(--text-muted) !important;
 }
 </style>

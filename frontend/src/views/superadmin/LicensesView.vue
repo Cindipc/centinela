@@ -2,17 +2,19 @@
 import { onMounted, reactive, ref } from 'vue'
 import {
   createLicense,
+  getLicenseUsage,
   getLicenses,
   getOrganizations,
   updateLicense,
 } from '@backend/api/organizationsApi'
-import type { License, LicenseStatus, Organization } from '@backend/types'
+import type { License, LicenseStatus, LicenseUsage, Organization } from '@backend/types'
 
 const today = new Date().toISOString().slice(0, 10)
 const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
 const organizations = ref<Organization[]>([])
 const licenses = ref<License[]>([])
+const usageByOrganization = ref<Record<string, LicenseUsage>>({})
 const loading = ref(true)
 const saving = ref(false)
 const updatingId = ref<string | null>(null)
@@ -30,17 +32,59 @@ const form = reactive({
   notes: '',
 })
 
-onMounted(async () => {
-  try {
-    const [orgList, licenseList] = await Promise.all([getOrganizations(), getLicenses()])
-    organizations.value = orgList
-    licenses.value = licenseList
-    if (orgList.length > 0) form.organizationId = orgList[0].id
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'No se pudieron cargar las licencias.'
-  } finally {
-    loading.value = false
+function formatLoadError(cause: unknown): string {
+  if (cause instanceof Error) return cause.message
+  if (cause && typeof cause === 'object') {
+    const raw = cause as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown }
+    const message = typeof raw.message === 'string' ? raw.message : 'Error desconocido de Supabase'
+    const detail = typeof raw.details === 'string' ? ` (${raw.details})` : ''
+    const code = typeof raw.code === 'string' ? ` [${raw.code}]` : ''
+    return `${message}${detail}${code}`
   }
+  return typeof cause === 'string' ? cause : 'No se pudo cargar la información.'
+}
+
+onMounted(async () => {
+  loading.value = true
+  error.value = null
+  let orgList: Organization[] = []
+  let licenseList: License[] = []
+  try {
+    orgList = await getOrganizations()
+    organizations.value = orgList
+  } catch (e) {
+    error.value = `Universidades: ${formatLoadError(e)}`
+  }
+
+  try {
+    licenseList = await getLicenses()
+    const organizationNames = new Map(orgList.map((organization) => [organization.id, organization.name]))
+    licenses.value = licenseList.map((license) => ({
+      ...license,
+      organizationName: organizationNames.get(license.organizationId) ?? null,
+    }))
+  } catch (e) {
+    error.value = [error.value, `Licencias: ${formatLoadError(e)}`].filter(Boolean).join(' ')
+  }
+
+  if (orgList.length > 0) {
+    form.organizationId = orgList[0].id
+    const usageResults = await Promise.allSettled(orgList.map((org) => getLicenseUsage(org.id)))
+    const usageRows = usageResults
+      .filter((result): result is PromiseFulfilledResult<LicenseUsage> => result.status === 'fulfilled')
+      .map((result) => result.value)
+    usageByOrganization.value = Object.fromEntries(usageRows.map((usage) => [usage.organizationId, usage]))
+    const usageFailures = usageResults.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected'
+    )
+    if (usageFailures.length > 0) {
+      error.value = [
+        error.value,
+        `Uso de licencia: ${formatLoadError(usageFailures[0].reason)}`,
+      ].filter(Boolean).join(' ')
+    }
+  }
+  loading.value = false
 })
 
 async function submit() {
@@ -96,6 +140,16 @@ function statusClass(value: string): string {
   if (value === 'activa') return 'license--ok'
   if (value === 'pendiente') return 'license--warning'
   return 'license--danger'
+}
+
+function daysUntil(value: string): number {
+  const end = new Date(`${value}T00:00:00Z`).getTime()
+  return Number.isFinite(end) ? Math.ceil((end - Date.now()) / 86_400_000) : Number.POSITIVE_INFINITY
+}
+
+function isNearExpiry(license: License): boolean {
+  const days = daysUntil(license.endDate)
+  return license.effectiveStatus === 'vencida' || (days >= 0 && days <= 30)
 }
 </script>
 
@@ -179,7 +233,7 @@ function statusClass(value: string): string {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="license in licenses" :key="license.id">
+            <tr v-for="license in licenses" :key="license.id" :class="{ 'licenses__row--urgent': isNearExpiry(license) }">
               <td>{{ license.organizationName ?? license.organizationId }}</td>
               <td>{{ license.plan }}</td>
               <td>
@@ -187,8 +241,37 @@ function statusClass(value: string): string {
                   {{ license.effectiveStatus }}
                 </span>
               </td>
-              <td class="text-muted">{{ license.startDate }} → {{ license.endDate }}</td>
-              <td class="text-muted">{{ license.maxUsers }} usuarios · {{ license.maxZones }} zonas</td>
+              <td class="text-muted">
+                {{ license.startDate }} → {{ license.endDate }}
+                <strong v-if="isNearExpiry(license)" class="licenses__expiry">
+                  {{ license.effectiveStatus === 'vencida' ? 'Vencida' : `Vence en ${daysUntil(license.endDate)} días` }}
+                </strong>
+              </td>
+              <td class="licenses__usage">
+                <template v-if="usageByOrganization[license.organizationId]">
+                  <span>
+                    {{ usageByOrganization[license.organizationId].userCount }} /
+                    {{ usageByOrganization[license.organizationId].maxUsers ?? license.maxUsers }} usuarios
+                  </span>
+                  <progress
+                    :value="usageByOrganization[license.organizationId].userCount"
+                    :max="usageByOrganization[license.organizationId].maxUsers || 1"
+                    :aria-label="`Usuarios usados: ${usageByOrganization[license.organizationId].userCount} de ${usageByOrganization[license.organizationId].maxUsers ?? license.maxUsers}`"
+                  />
+                  <span>
+                    {{ usageByOrganization[license.organizationId].zoneCount }} /
+                    {{ usageByOrganization[license.organizationId].maxZones ?? license.maxZones }} zonas
+                  </span>
+                  <progress
+                    :value="usageByOrganization[license.organizationId].zoneCount"
+                    :max="usageByOrganization[license.organizationId].maxZones || 1"
+                    :aria-label="`Zonas usadas: ${usageByOrganization[license.organizationId].zoneCount} de ${usageByOrganization[license.organizationId].maxZones ?? license.maxZones}`"
+                  />
+                </template>
+                <template v-else>
+                  {{ license.maxUsers }} usuarios · {{ license.maxZones }} zonas
+                </template>
+              </td>
               <td class="licenses__actions">
                 <button
                   class="btn btn--ghost btn--small"
@@ -316,6 +399,34 @@ function statusClass(value: string): string {
 .licenses__actions {
   display: flex;
   gap: 8px;
+}
+
+.licenses__usage {
+  min-width: 180px;
+}
+
+.licenses__usage span,
+.licenses__usage progress {
+  display: block;
+  width: 100%;
+}
+
+.licenses__usage span {
+  margin: 3px 0;
+  font-size: 12px;
+}
+
+.licenses__usage progress {
+  accent-color: var(--accent);
+}
+
+.licenses__row--urgent {
+  background: var(--warning-soft);
+}
+
+.licenses__expiry {
+  display: block;
+  color: var(--warning-text);
 }
 
 .licenses__ok { color: var(--success); }

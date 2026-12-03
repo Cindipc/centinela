@@ -5,29 +5,61 @@ import MapCanvas from '@/components/map/MapCanvas.vue'
 import MapFilters from '@/components/map/MapFilters.vue'
 import MapLayerToggles from '@/components/map/MapLayerToggles.vue'
 import MapLegend from '@/components/map/MapLegend.vue'
+import MapInsights from '@/components/map/MapInsights.vue'
 import IncidentDrawer from '@/components/map/IncidentDrawer.vue'
+import EvidenceFileInput from '@/components/incidents/EvidenceFileInput.vue'
 import { useIncidentsStore } from '@/stores/incidents'
 import { useEmergencyStore } from '@/stores/emergency'
 import { useMapStore } from '@/stores/map.store'
 import { useRole } from '@/composables/useRole'
 import { useAuth } from '@/composables/useAuth'
+import { STATUS_LABELS } from '@/composables/useIncidentQueue'
 import { DEFAULT_LAYER_VISIBILITY, CAMPUS_CENTER, type LayerVisibility } from '@backend/config/map'
-import { distanceMeters, isUsablePoint, panicPoint } from '@backend/utils/mapGeo'
+import {
+  distanceMeters,
+  isUsablePoint,
+  panicPoint,
+  riskZonesToGeoJson,
+} from '@backend/utils/mapGeo'
+import {
+  analyzePatterns,
+  classifyReport,
+  detectRiskZones,
+  groupSimilarIncidents,
+  suggestDispatch,
+} from '@backend/utils/incidentAnalytics'
 import { getErrorMessage } from '@backend/utils/errors'
 import { updateZoneLocation } from '@backend/api/zonesApi'
+import { uploadEvidenceFiles } from '@backend/api/evidenceApi'
+import {
+  analyzeClusters,
+  analyzePatterns as analyzePatternsRemote,
+  aiSummary,
+  getAiHealth,
+  isAiConfigured,
+} from '@backend/api/aiApi'
 import type {
+  AiClusterResponse,
+  AiPatterns,
+  AiServiceStatus,
+  Classification,
   GeoPoint,
   Incident,
+  IncidentGroup,
+  IncidentPriority,
   IncidentStatus,
   IncidentType,
   PanicAlert,
+  PatternSummary,
+  RiskZone,
+  StaffCandidate,
 } from '@backend/types'
 
 const incidentsStore = useIncidentsStore()
 const emergencyStore = useEmergencyStore()
 const mapStore = useMapStore()
 const { isAdmin, isSecurity, isTecnology, isEmployee } = useRole()
-const { user, organizationCenter } = useAuth()
+const { user, organizationCenter, isLicenseReadOnly } = useAuth()
 const campusCenter = computed(() => organizationCenter.value ?? CAMPUS_CENTER)
 const route = useRoute()
 const router = useRouter()
@@ -51,7 +83,23 @@ const reportError = ref<string | null>(null)
 const reportType = ref<IncidentType>('seguridad')
 const reportTitle = ref('')
 const reportDescription = ref('')
-const reportPhoto = ref<File | null>(null)
+const reportPhotos = ref<File[]>([])
+const reportSource = ref<'manual' | 'gps'>('manual')
+const reportAccuracy = ref<number | null>(null)
+let stopIncidentsRealtime: (() => void) | null = null
+
+/** Clasificación automática del texto mientras se escribe el reporte. */
+const suggestion = computed<Classification | null>(() =>
+  reportTitle.value.trim().length > 3
+    ? classifyReport(reportTitle.value, reportDescription.value)
+    : null
+)
+
+const typeTouched = ref(false)
+
+watch(suggestion, (value) => {
+  if (!typeTouched.value && value && value.confidence >= 0.6) reportType.value = value.type
+})
 
 // Edición de zonas (admin)
 const zoneEditing = ref(false)
@@ -67,6 +115,73 @@ const mapIncidents = computed(() => filtered.value.filter((i) => isUsablePoint(i
 const withCoords = computed(() => incidentsStore.incidents.filter((i) => isUsablePoint(i.location)))
 const activePanics = computed(() => emergencyStore.activePanics)
 const zonesWithCoords = computed(() => incidentsStore.zones.filter((z) => isUsablePoint(z.location)))
+
+// ---------- analítica local (zonas de riesgo, patrones y despacho) ----------
+
+const analysisIncidents = computed(() => {
+  const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000
+  return incidentsStore.incidents.filter((i) => new Date(i.createdAt).getTime() >= cutoff)
+})
+
+const riskZones = computed<RiskZone[]>(() => detectRiskZones(analysisIncidents.value))
+const riskGeoJson = computed(() => riskZonesToGeoJson(riskZones.value))
+const localPatterns = computed(() => analyzePatterns(analysisIncidents.value))
+const remotePatterns = ref<AiPatterns | null>(null)
+const remoteClusters = ref<AiClusterResponse | null>(null)
+const remoteSummary = ref<string | null>(null)
+const aiServices = ref<AiServiceStatus[]>([])
+
+const patterns = computed<PatternSummary>(() => {
+  const local = localPatterns.value
+  const remote = remotePatterns.value
+  if (!remote) return local
+  const peakWeekday =
+    remote.byWeekday.reduce<{ weekday: number; count: number } | null>(
+      (best, bucket) => (!best || bucket.count > best.count ? bucket : best),
+      null
+    )?.weekday ?? null
+  return {
+    ...local,
+    byHour: remote.byHour.map((bucket) => bucket.count),
+    peakHour: remote.peakHours[0] ?? local.peakHour,
+    peakWeekday: peakWeekday ?? local.peakWeekday,
+  }
+})
+
+const groups = computed<IncidentGroup[]>(() => {
+  const remote = remoteClusters.value
+  if (!remote?.clusters.length) return groupSimilarIncidents(analysisIncidents.value)
+  return remote.clusters.map((cluster) => ({
+    id: cluster.id,
+    zoneId: cluster.zoneId,
+    zone: cluster.zone,
+    type: cluster.type,
+    incidentIds: cluster.members.map((member) => member.id),
+    sampleTitle: cluster.label,
+  }))
+})
+
+const dispatch = computed(() =>
+  suggestDispatch(
+    analysisIncidents.value,
+    incidentsStore.staff.map<StaffCandidate>((profile) => ({
+      id: profile.id,
+      name: profile.name,
+      role: profile.role,
+      zoneId: profile.zoneId,
+    })),
+    incidentsStore.zones,
+    groups.value
+  )
+)
+const showInsights = computed(() => isAdmin.value || isSecurity.value || isTecnology.value)
+
+const PRIORITY_LABELS: Record<IncidentPriority, string> = {
+  critical: 'Crítica',
+  high: 'Alta',
+  medium: 'Media',
+  low: 'Baja',
+}
 
 const showPanicPanel = computed(() => isAdmin.value || isSecurity.value)
 const zoneChangeCount = computed(() => Object.keys(zoneChanges.value).length)
@@ -107,10 +222,42 @@ function showToast(message: string, tone: 'info' | 'danger' = 'info'): void {
   }, 6000)
 }
 
+async function loadRemoteAi(): Promise<void> {
+  if (!showInsights.value || !isAiConfigured()) return
+  try {
+    const [health, remotePatternsResult, clusters] = await Promise.all([
+      getAiHealth(),
+      analyzePatternsRemote(90),
+      analyzeClusters(90),
+    ])
+    aiServices.value = health.services ?? []
+    remotePatterns.value = remotePatternsResult
+    remoteClusters.value = clusters
+    if (remotePatternsResult.narrative) remoteSummary.value = remotePatternsResult.narrative
+    else if (clusters.narrative) remoteSummary.value = clusters.narrative
+    else {
+      const summary = await aiSummary({
+        kind: 'patterns',
+        title: 'Patrones de incidencias del campus',
+        days: 90,
+      })
+      remoteSummary.value = summary.summary
+    }
+  } catch {
+    remotePatterns.value = null
+    remoteClusters.value = null
+    remoteSummary.value = null
+    aiServices.value = []
+  }
+}
+
 // ---------- carga de datos ----------
 
 onMounted(async () => {
   mapStore.setAll(mapStore.filtersFromQuery(route.query as Record<string, unknown>))
+  if (route.query.report === '1' && isEmployee.value && !isLicenseReadOnly.value) {
+    startPicking()
+  }
   try {
     await Promise.all([
       incidentsStore.fetchIncidents(),
@@ -122,11 +269,14 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-  incidentsStore.listenRealtime(onNewIncident)
+  stopIncidentsRealtime = incidentsStore.listenRealtime(onNewIncident)
   emergencyStore.listenPanics(onNewPanic)
+  void loadRemoteAi()
 })
 
 onBeforeUnmount(() => {
+  stopIncidentsRealtime?.()
+  stopIncidentsRealtime = null
   emergencyStore.stopPanics()
   if (toastTimer) clearTimeout(toastTimer)
 })
@@ -196,13 +346,33 @@ function frameZones(): void {
   canvas.value?.fitToZones()
 }
 
+function focusRisk(zone: RiskZone): void {
+  canvas.value?.focusPoint(zone.center, 17)
+}
+
+async function applySuggestion(incidentId: string, staffId: string): Promise<void> {
+  try {
+    const updated = await incidentsStore.update(incidentId, { assignedTo: staffId })
+    if (selected.value?.id === incidentId) selected.value = updated
+    showToast(`${updated.code}: asignada a ${updated.assignedToName ?? 'responsable'}.`)
+  } catch (cause) {
+    showToast(getErrorMessage(cause), 'danger')
+  }
+}
+
 // ---------- acciones del cajón ----------
 
-async function onDrawerStatus(status: IncidentStatus): Promise<void> {
+async function onDrawerStatus(payload: {
+  status: IncidentStatus
+  resolutionNote?: string | null
+}): Promise<void> {
   if (!selected.value) return
   try {
-    await incidentsStore.update(selected.value.id, { status })
-    showToast(`${selected.value.code}: estado cambiado a «${status.replace('_', ' ')}»`)
+    const patch: Partial<Incident> = { status: payload.status }
+    if (payload.resolutionNote !== undefined) patch.resolutionNote = payload.resolutionNote
+    const updated = await incidentsStore.update(selected.value.id, patch)
+    selected.value = updated
+    showToast(`${updated.code}: estado cambiado a "${STATUS_LABELS[updated.status]}"`)
   } catch (cause) {
     showToast(getErrorMessage(cause), 'danger')
   }
@@ -211,8 +381,10 @@ async function onDrawerStatus(status: IncidentStatus): Promise<void> {
 async function onDrawerAssign(profileId: string): Promise<void> {
   if (!selected.value) return
   try {
-    await incidentsStore.update(selected.value.id, { assignedTo: profileId || null })
-    showToast(`${selected.value.code}: asignación actualizada`)
+    const patch: Partial<Incident> = { assignedTo: profileId || null }
+    const updated = await incidentsStore.update(selected.value.id, patch)
+    selected.value = updated
+    showToast(`${updated.code}: asignación actualizada`)
   } catch (cause) {
     showToast(getErrorMessage(cause), 'danger')
   }
@@ -221,8 +393,11 @@ async function onDrawerAssign(profileId: string): Promise<void> {
 async function onDrawerSelfAssign(): Promise<void> {
   if (!selected.value) return
   try {
-    await incidentsStore.update(selected.value.id, { assignedTo: user.value?.id ?? '' })
-    showToast(`${selected.value.code}: asignada a ti`)
+    const updated = await incidentsStore.update(selected.value.id, {
+      assignedTo: user.value?.id ?? '',
+    })
+    selected.value = updated
+    showToast(`${updated.code}: asignada a ti`)
   } catch (cause) {
     showToast(getErrorMessage(cause), 'danger')
   }
@@ -249,6 +424,7 @@ async function resolvePanic(alert: PanicAlert, status: PanicAlert['status']): Pr
 // ---------- reportar aquí (usuario) ----------
 
 function startPicking(): void {
+  if (isLicenseReadOnly.value) return
   picking.value = true
   showToast('Haz clic en el mapa para marcar la ubicación del reporte.')
 }
@@ -269,46 +445,82 @@ function onPickPoint(point: GeoPoint): void {
     return
   }
   reportPoint.value = point
+  reportSource.value = 'manual'
+  reportAccuracy.value = null
   reportOpen.value = true
   reportError.value = null
 }
 
+function reportWithLocation(): void {
+  if (!('geolocation' in navigator)) {
+    showToast('Este navegador no permite obtener tu ubicación.', 'danger')
+    return
+  }
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      reportPoint.value = {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      }
+      reportSource.value = 'gps'
+      reportAccuracy.value = Math.round(position.coords.accuracy)
+      reportError.value = null
+      picking.value = false
+      reportOpen.value = true
+    },
+    () => showToast('No se pudo obtener tu ubicación. Revisa los permisos del navegador.', 'danger'),
+    { enableHighAccuracy: true, timeout: 10000 }
+  )
+}
+
 function closeReport(): void {
-  if (reportSubmitting.value) return
   reportOpen.value = false
   reportPoint.value = null
   reportTitle.value = ''
   reportDescription.value = ''
-  reportPhoto.value = null
+  reportPhotos.value = []
   reportError.value = null
-}
-
-function onReportPhotoSelected(event: Event): void {
-  const input = event.target as HTMLInputElement
-  reportPhoto.value = input.files?.[0] ?? null
+  reportSource.value = 'manual'
+  reportAccuracy.value = null
+  typeTouched.value = false
 }
 
 async function submitReport(): Promise<void> {
+  if (isLicenseReadOnly.value) {
+    reportError.value = 'La licencia de tu universidad no permite registrar reportes en este momento.'
+    return
+  }
   if (!reportPoint.value) return
   const title = reportTitle.value.trim()
   if (!title) {
     reportError.value = 'Escribe un título para el reporte.'
     return
   }
+  const point = reportPoint.value
+  const photos = [...reportPhotos.value]
   reportSubmitting.value = true
   reportError.value = null
   try {
-    const photoUrl = reportPhoto.value ? await incidentsStore.attachPhoto(reportPhoto.value) : undefined
     const created = await incidentsStore.addIncident({
       type: reportType.value,
       title,
       description: reportDescription.value.trim() || undefined,
-      priority: 'medium',
-      location: reportPoint.value,
-      photoUrl,
+      priority: suggestion.value?.priority ?? 'medium',
+      location: point,
+      locationSource: reportSource.value,
+      locationAccuracyM: reportAccuracy.value ?? undefined,
     })
     closeReport()
     showToast(`Incidencia ${created.code} creada.`)
+    if (photos.length) {
+      const result = await uploadEvidenceFiles(created.id, photos)
+      if (result.errors.length) {
+        showToast(
+          `Incidencia ${created.code} creada. Algunas fotos no se subieron: ${result.errors.join(' ')}`,
+          'danger'
+        )
+      }
+    }
     if (isUsablePoint(created.location)) {
       canvas.value?.focusPoint(created.location, 18)
     }
@@ -323,11 +535,13 @@ async function submitReport(): Promise<void> {
 // ---------- edición de zonas (admin) ----------
 
 function toggleZoneEditing(): void {
+  if (isLicenseReadOnly.value) return
   zoneEditing.value = !zoneEditing.value
   if (!zoneEditing.value) zoneChanges.value = {}
 }
 
 function onZoneMove(zoneId: string, point: GeoPoint): void {
+  if (isLicenseReadOnly.value) return
   zoneChanges.value = { ...zoneChanges.value, [zoneId]: point }
 }
 
@@ -398,15 +612,26 @@ async function saveZoneChanges(): Promise<void> {
           v-if="isEmployee"
           class="btn"
           type="button"
+          :disabled="isLicenseReadOnly"
           :aria-pressed="picking"
           @click="picking ? cancelPicking() : startPicking()"
         >
           {{ picking ? 'Cancelar selección' : 'Reportar aquí' }}
         </button>
         <button
+          v-if="isEmployee"
+          class="btn btn--ghost"
+          type="button"
+          :disabled="isLicenseReadOnly"
+          @click="reportWithLocation"
+        >
+          Reportar con mi ubicación
+        </button>
+        <button
           v-if="isAdmin"
           class="btn btn--ghost"
           type="button"
+          :disabled="isLicenseReadOnly"
           :aria-pressed="zoneEditing"
           @click="toggleZoneEditing"
         >
@@ -424,7 +649,7 @@ async function saveZoneChanges(): Promise<void> {
       <button class="btn btn--ghost" type="button" :disabled="zoneSaving" @click="toggleZoneEditing">
         Descartar
       </button>
-      <button class="btn" type="button" :disabled="zoneSaving" @click="saveZoneChanges">
+      <button class="btn" type="button" :disabled="isLicenseReadOnly || zoneSaving" @click="saveZoneChanges">
         {{ zoneSaving ? 'Guardando…' : 'Guardar zonas' }}
       </button>
     </div>
@@ -440,8 +665,9 @@ async function saveZoneChanges(): Promise<void> {
           :satellite="satellite"
           :visibility="visibility"
           :picking="picking"
-          :zone-editing="zoneEditing"
+          :zone-editing="zoneEditing && !isLicenseReadOnly"
           :center="campusCenter"
+          :risk-zones="riskGeoJson"
           @select-incident="onSelectIncident"
           @pick-point="onPickPoint"
           @zone-move="onZoneMove"
@@ -503,7 +729,7 @@ async function saveZoneChanges(): Promise<void> {
                 </td>
                 <td>
                   <span class="badge" :class="`status--${incident.status}`">
-                    {{ incident.status.replace('_', ' ') }}
+                    {{ STATUS_LABELS[incident.status] ?? incident.status }}
                   </span>
                 </td>
                 <td>{{ incident.zone ?? '—' }}</td>
@@ -551,6 +777,24 @@ async function saveZoneChanges(): Promise<void> {
           </ul>
         </section>
 
+        <MapInsights
+          v-if="showInsights"
+          :risk-zones="riskZones"
+          :patterns="patterns"
+          :groups="groups"
+          :dispatch="dispatch"
+          :incidents="analysisIncidents"
+          :can-assign="isAdmin"
+          @focus-risk="focusRisk"
+          @apply="applySuggestion"
+          @select="onSelectIncident"
+        />
+
+        <p v-if="aiServices.length" class="mapa__hint text-muted">
+          Servicios IA: {{ aiServices.map((service) => `${service.name}: ${service.status}`).join(' · ') }}
+        </p>
+        <p v-if="remoteSummary" class="mapa__hint text-muted">{{ remoteSummary }}</p>
+
         <p class="mapa__hint text-muted">
           Los datos vienen de Supabase y se limitan por tu rol (RLS). El mapa solo muestra lo que
           te corresponde ver.
@@ -582,14 +826,20 @@ async function saveZoneChanges(): Promise<void> {
             aria-labelledby="report-here-title"
             @submit.prevent="submitReport"
           >
-            <h2 id="report-here-title">Reportar aquí</h2>
+            <fieldset class="mapa__report-fields" :disabled="isLicenseReadOnly">
+            <h2 id="report-here-title">
+              {{ reportSource === 'gps' ? 'Reportar con mi ubicación' : 'Reportar aquí' }}
+            </h2>
             <p v-if="reportPoint" class="text-muted mapa__modalcoords">
               Punto elegido: {{ reportPoint.lat.toFixed(5) }}, {{ reportPoint.lng.toFixed(5) }}
+              <template v-if="reportAccuracy !== null">
+                · Precisión aproximada: {{ reportAccuracy }} m
+              </template>
             </p>
 
             <label class="mapa__field">
               Tipo
-              <select v-model="reportType">
+              <select v-model="reportType" @change="typeTouched = true">
                 <option value="seguridad">Seguridad</option>
                 <option value="equipo">Equipo / TI</option>
               </select>
@@ -605,18 +855,29 @@ async function saveZoneChanges(): Promise<void> {
               <textarea v-model="reportDescription" rows="3" maxlength="2000"></textarea>
             </label>
 
-            <label class="mapa__field">
-              Foto (opcional)
-              <input type="file" accept="image/*" @change="onReportPhotoSelected" />
-            </label>
+            <p v-if="suggestion" class="mapa__suggestion" role="status">
+              <strong>Sugerido:</strong>
+              {{ suggestion.type === 'equipo' ? 'Equipo / TI' : 'Seguridad' }} ·
+              {{ PRIORITY_LABELS[suggestion.priority] }}
+              <span class="text-muted">
+                ({{ Math.round(suggestion.confidence * 100) }}% de confianza<template
+                  v-if="suggestion.reasons.length"
+                >
+                  — {{ suggestion.reasons.join(' · ') }}</template
+                >)
+              </span>
+            </p>
+
+            <EvidenceFileInput v-model="reportPhotos" :disabled="isLicenseReadOnly || reportSubmitting" />
 
             <p v-if="reportError" class="mapa__modalerror" role="alert">{{ reportError }}</p>
+            </fieldset>
 
             <footer class="mapa__modalactions">
               <button class="btn btn--ghost" type="button" :disabled="reportSubmitting" @click="closeReport">
                 Cancelar
               </button>
-              <button class="btn" type="submit" :disabled="reportSubmitting">
+              <button class="btn" type="submit" :disabled="isLicenseReadOnly || reportSubmitting">
                 {{ reportSubmitting ? 'Enviando…' : 'Crear reporte' }}
               </button>
             </footer>
@@ -637,6 +898,15 @@ async function saveZoneChanges(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.mapa__report-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .mapa__alert {
@@ -878,6 +1148,16 @@ async function saveZoneChanges(): Promise<void> {
   text-transform: none;
   letter-spacing: normal;
   font-family: inherit;
+}
+
+.mapa__suggestion {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 .mapa__modalerror {

@@ -3,7 +3,7 @@
 // para las fuentes del mapa. Sin datos falsos: solo lo que viene
 // de Supabase y que trae coordenadas válidas.
 // =========================================================
-import { PRIORITY_COLORS } from '../config/map'
+import { PRIORITY_COLORS } from '../config/map.ts'
 import type { GeoPoint, Incident, PanicAlert, RiskZone, Zone } from '../types'
 
 export interface MapPointGeometry {
@@ -151,12 +151,12 @@ export function riskZonesToGeoJson(zones: RiskZone[]): MapFeatureCollection {
   return { type: 'FeatureCollection', features }
 }
 
-/** Conteo de incidencias abiertas (pendiente/en_proceso) agrupado por zona. */
+/** Conteo de incidencias abiertas (no resueltas) agrupado por zona. */
 export function countOpenByZone(incidents: Incident[]): Record<string, number> {
   const counts: Record<string, number> = {}
   for (const incident of incidents) {
     if (!incident.zoneId) continue
-    if (incident.status === 'resuelto' || incident.status === 'falsa_alarma') continue
+    if (incident.status === 'resuelto') continue
     counts[incident.zoneId] = (counts[incident.zoneId] ?? 0) + 1
   }
   return counts

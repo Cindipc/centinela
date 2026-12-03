@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
 import { useIncidentAi } from '@/composables/useIncidentAi'
+import { useAuth } from '@/composables/useAuth'
 import type { Incident, IncidentInput, IncidentPriority, IncidentType, Zone, Profile } from '@backend/types'
 
 const props = defineProps<{
@@ -27,6 +28,7 @@ const emptyForm = (): IncidentInput => ({
 })
 
 const form = reactive<IncidentInput & { id?: string }>(emptyForm())
+const { isLicenseReadOnly } = useAuth()
 const {
   configured: aiConfigured,
   analyzing: aiAnalyzing,
@@ -40,6 +42,17 @@ const {
 const selectedZoneId = computed(
   () => props.zones?.find((zone) => zone.name === form.zone)?.id ?? null
 )
+
+const assignableStaff = computed(() => {
+  const role = form.type === 'seguridad' ? 'seguridad' : 'ti'
+  const options = (props.staff ?? []).filter((person) => person.role === role)
+  const current = props.incident?.assignedTo
+  if (current && !options.some((person) => person.id === current)) {
+    const person = props.staff?.find((item) => item.id === current)
+    if (person) return [...options, person]
+  }
+  return options
+})
 
 watch(
   () => props.show,
@@ -93,6 +106,7 @@ function submit() {
             <button type="button" class="modal__close" @click="emit('close')">✕</button>
           </header>
 
+          <fieldset class="modal__fields" :disabled="isLicenseReadOnly">
           <div class="modal__body">
             <label class="field">
               <span>Título</span>
@@ -145,7 +159,9 @@ function submit() {
                 <span>Asignar a (opcional)</span>
                 <select v-model="form.assignedTo">
                   <option value="">Sin asignar</option>
-                  <option v-for="person in staff" :key="person.id" :value="person.id">{{ person.name }}</option>
+                  <option v-for="person in assignableStaff" :key="person.id" :value="person.id">
+                    {{ person.name }}
+                  </option>
                 </select>
               </label>
             </div>
@@ -191,10 +207,11 @@ function submit() {
               </div>
             </section>
           </div>
+          </fieldset>
 
           <footer class="modal__foot">
             <button type="button" class="btn btn--ghost" @click="emit('close')">Cancelar</button>
-            <button type="submit" class="btn" :disabled="busy">
+            <button type="submit" class="btn" :disabled="isLicenseReadOnly || busy">
               {{ busy ? 'Guardando...' : 'Guardar' }}
             </button>
           </footer>
@@ -205,6 +222,12 @@ function submit() {
 </template>
 
 <style scoped>
+.modal__fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;

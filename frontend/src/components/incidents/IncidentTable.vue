@@ -1,21 +1,14 @@
 <script setup lang="ts">
 import type { Incident } from '@backend/types'
+import { STATUS_LABELS } from '@/composables/useIncidentQueue'
 
 const emit = defineEmits<{
   select: [incident: Incident]
-  changeStatus: [incident: Incident, status: Incident['status']]
 }>()
 
 const typeLabels: Record<string, string> = {
   seguridad: 'Seguridad',
   equipo: 'Equipo',
-}
-
-const statusLabels: Record<string, string> = {
-  pendiente: 'Pendiente',
-  en_proceso: 'En proceso',
-  resuelto: 'Resuelta',
-  falsa_alarma: 'Falsa alarma',
 }
 
 defineProps<{
@@ -31,14 +24,6 @@ function formatDate(iso: string): string {
   })
 }
 
-function statusClass(status: Incident['status']): string {
-  return `status--${status}`
-}
-
-function onChangeStatus(incident: Incident, event: Event) {
-  const value = (event.target as HTMLSelectElement).value as Incident['status']
-  emit('changeStatus', incident, value)
-}
 </script>
 
 <template>
@@ -63,16 +48,9 @@ function onChangeStatus(incident: Incident, event: Event) {
           </td>
           <td><span class="badge" :class="`priority--${incident.priority}`">{{ incident.priority }}</span></td>
           <td>
-            <select
-              class="table__status"
-              :class="statusClass(incident.status)"
-              :value="incident.status"
-              :disabled="incident.status === 'resuelto' || incident.status === 'falsa_alarma'"
-              @click.stop
-              @change="onChangeStatus(incident, $event)"
-            >
-              <option v-for="(label, value) in statusLabels" :key="value" :value="value">{{ label }}</option>
-            </select>
+            <span class="badge" :class="`status--${incident.status}`">
+              {{ STATUS_LABELS[incident.status] }}
+            </span>
           </td>
           <td>{{ incident.zone ?? '—' }}</td>
           <td class="text-muted">{{ formatDate(incident.createdAt) }}</td>
@@ -134,19 +112,6 @@ function onChangeStatus(incident: Incident, event: Event) {
 .table__title span {
   font-size: 12px;
 }
-
-.table__status {
-  background: var(--input-bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.table__status.status--resuelto { color: var(--success); }
-.table__status.status--falsa_alarma { color: var(--text-muted); }
 
 .table__assignee {
   font-size: 12px;

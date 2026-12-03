@@ -12,10 +12,10 @@ const typeOptions: { value: '' | IncidentType; label: string }[] = [
 
 const statusOptions: { value: '' | IncidentStatus; label: string }[] = [
   { value: '', label: 'Todos los estados' },
-  { value: 'pendiente', label: 'Pendiente' },
-  { value: 'en_proceso', label: 'En proceso' },
+  { value: 'reportado', label: 'Reportado' },
+  { value: 'asignado', label: 'Asignado' },
+  { value: 'en_atencion', label: 'En atención' },
   { value: 'resuelto', label: 'Resuelto' },
-  { value: 'falsa_alarma', label: 'Falsa alarma' },
 ]
 
 const priorityOptions: { value: '' | IncidentPriority; label: string }[] = [

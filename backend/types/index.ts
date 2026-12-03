@@ -16,6 +16,7 @@ export interface Profile {
   phone?: string | null
   organizationId?: string | null
   organizationName?: string | null
+  mustChangePassword?: boolean
 }
 
 // ---- Universidades, licencias y auditoría ----
@@ -99,6 +100,27 @@ export interface PlatformStats {
   equipment: number
 }
 
+export interface OrganizationResult {
+  organizationId: string
+  organizationName: string
+  organizationStatus: OrganizationStatus
+  licenseStatus: EffectiveLicenseStatus
+  plan: string | null
+  endDate: string | null
+  maxUsers: number | null
+  userCount: number
+  adminId: string | null
+  adminName: string | null
+  adminEmail: string | null
+  incidentsTotal: number
+  incidentsOpen: number
+  incidentsResolved: number
+  criticalOpen: number
+  avgResponseMinutes: number | null
+  panicActive: number
+  lastActivity: string | null
+}
+
 export interface MyContext {
   userId: string
   role: Role
@@ -134,7 +156,7 @@ export interface AuditLog {
 // ---- Incidencias ----
 export type IncidentType = 'seguridad' | 'equipo'
 export type IncidentPriority = 'low' | 'medium' | 'high' | 'critical'
-export type IncidentStatus = 'pendiente' | 'en_proceso' | 'resuelto' | 'falsa_alarma'
+export type IncidentStatus = 'reportado' | 'asignado' | 'en_atencion' | 'resuelto'
 
 export interface GeoPoint {
   lat: number
@@ -153,6 +175,8 @@ export interface Incident {
   zoneId: string | null
   zone: string | null
   location: GeoPoint | null
+  locationSource: 'gps' | 'manual' | 'zona' | null
+  locationAccuracyM: number | null
   equipmentId: string | null
   priority: IncidentPriority
   status: IncidentStatus
@@ -166,6 +190,32 @@ export interface Incident {
   resolvedAt: string | null
 }
 
+export interface IncidentHistoryEntry {
+  id: number | string
+  organizationId: string | null
+  incidentId: string
+  fromStatus: IncidentStatus | null
+  toStatus: IncidentStatus
+  changedBy: string | null
+  changedByName: string | null
+  assignedTo: string | null
+  assignedToName: string | null
+  note: string | null
+  createdAt: string
+}
+
+export interface IncidentEvidence {
+  id: string
+  incidentId: string
+  storagePath: string
+  fileName: string
+  mimeType: string
+  sizeBytes: number
+  caption: string | null
+  createdAt: string
+  url?: string
+}
+
 export interface IncidentInput {
   type: IncidentType
   category?: string
@@ -175,6 +225,8 @@ export interface IncidentInput {
   equipmentId?: string
   photoUrl?: string
   location?: GeoPoint | null
+  locationSource?: 'gps' | 'manual' | 'zona'
+  locationAccuracyM?: number
   priority: IncidentPriority
   status?: IncidentStatus
   assignedTo?: string
@@ -206,6 +258,98 @@ export interface EquipmentInput {
   status?: EquipmentStatus
 }
 
+export type MaintenanceFrequency = 'weekly' | 'monthly' | 'quarterly' | 'semiannual' | 'annual'
+
+export interface MaintenanceSchedule {
+  id: string
+  organizationId: string
+  equipmentId: string
+  equipmentName: string
+  serialNumber: string | null
+  category: string
+  equipmentStatus: EquipmentStatus
+  zone: string | null
+  departmentId: string | null
+  departmentName: string | null
+  assignedTo: string
+  assignedToName: string
+  frequency: MaintenanceFrequency
+  startDate: string
+  nextDueAt: string
+  isActive: boolean
+  instructions: string | null
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MaintenanceRecord {
+  id: string
+  organizationId: string
+  scheduleId: string | null
+  equipmentId: string
+  equipmentName: string
+  serialNumber: string | null
+  performedBy: string
+  performedByName: string
+  performedAt: string
+  equipmentStatus: EquipmentStatus
+  activities: string
+  observations: string | null
+  recommendations: string | null
+  nextDueAt: string | null
+}
+
+export interface MaintenanceScheduleInput {
+  organizationId: string
+  equipmentId: string
+  departmentId: string | null
+  assignedTo: string
+  frequency: MaintenanceFrequency
+  startDate: string
+  nextDueAt: string
+  instructions: string | null
+}
+
+export interface MaintenanceRecordInput {
+  scheduleId: string
+  equipmentStatus: EquipmentStatus
+  activities: string
+  observations: string | null
+  recommendations: string | null
+  nextDueAt: string | null
+}
+
+export interface IncidentStatisticsFilters {
+  organizationId: string
+  from: string
+  to: string
+  type: IncidentType | ''
+  departmentId: string
+  zoneId: string
+  status: IncidentStatus | ''
+  groupBy: 'day' | 'week' | 'month'
+}
+
+export interface IncidentStatistics {
+  generatedAt: string
+  from: string
+  to: string
+  metrics: {
+    total: number
+    pending: number
+    inAttention: number
+    resolved: number
+    averageResponseMinutes: number | null
+    averageResolutionMinutes: number | null
+  }
+  byType: Array<{ label: string; count: number }>
+  byPriority: Array<{ label: string; count: number }>
+  byZone: Array<{ label: string; count: number }>
+  byDepartment: Array<{ label: string; count: number }>
+  overTime: Array<{ label: string; count: number }>
+}
+
 // ---- Notificaciones ----
 export interface Notification {
   id: string
@@ -213,6 +357,7 @@ export interface Notification {
   title: string
   message: string | null
   relatedIncidentId: string | null
+  relatedMaintenanceScheduleId?: string | null
   relatedIncidentTitle: string | null
   read: boolean
   createdAt: string
@@ -306,6 +451,8 @@ export interface DbIncidentRow {
   description: string | null
   photo_url: string | null
   zone_id: string | null
+  location_source?: 'gps' | 'manual' | 'zona' | null
+  location_accuracy_m?: number | null
   equipment_id: string | null
   priority: IncidentPriority
   status: IncidentStatus
@@ -318,6 +465,20 @@ export interface DbIncidentRow {
   location?: unknown
   zones?: { name: string | null; location?: unknown } | null
   reporter?: { full_name: string | null } | null
+  assignee?: { full_name: string | null } | null
+}
+
+export interface DbIncidentHistoryRow {
+  id: number | string
+  organization_id: string | null
+  incident_id: string
+  from_status: IncidentStatus | null
+  to_status: IncidentStatus
+  changed_by: string | null
+  assigned_to: string | null
+  note: string | null
+  created_at: string
+  actor?: { full_name: string | null } | null
   assignee?: { full_name: string | null } | null
 }
 
@@ -341,6 +502,7 @@ export interface DbNotificationRow {
   title: string
   message: string | null
   related_incident_id: string | null
+  related_maintenance_schedule_id?: string | null
   is_read: boolean
   created_at: string
   incident?: { title: string | null } | null
@@ -442,7 +604,7 @@ export interface IncidentSuggestion {
   recommendedActions: string[]
   suggestedZone: string | null
   confidence: number
-  source: 'ollama' | 'rules' | 'unavailable'
+  source: 'ollama' | 'claude' | 'dl4j' | 'rules' | 'unavailable'
 }
 
 export interface ImageAnalysis {
@@ -451,7 +613,7 @@ export interface ImageAnalysis {
   observations: string[]
   safetyConcerns: string[]
   confidence: number
-  source: 'ollama' | 'unavailable'
+  source: 'ollama' | 'claude' | 'unavailable'
 }
 
 export interface DuplicateCandidate {
@@ -494,6 +656,7 @@ export type AiSource =
   | 'scikit-learn'
   | 'dl4j'
   | 'ollama'
+  | 'claude'
   | 'rules'
   | 'fallback'
   | 'unavailable'
@@ -540,7 +703,7 @@ export interface RiskZone {
 }
 
 export interface AiServiceStatus {
-  name: 'python' | 'java' | 'ollama'
+  name: 'python' | 'java' | 'claude'
   status: 'ok' | 'degraded' | 'down'
   detail?: string | null
   version?: string | null
@@ -666,7 +829,7 @@ export interface AiAssignment {
 export interface AiSummary {
   summary: string
   recommendations: string[]
-  source: 'ollama' | 'fallback'
+  source: 'ollama' | 'claude' | 'fallback'
 }
 
 export interface AiAnalysisFilters {
@@ -676,4 +839,48 @@ export interface AiAnalysisFilters {
   type: '' | IncidentType
   priority: '' | IncidentPriority
   useSynthetic: boolean
+
+}
+
+// ---- Analítica local del mapa (sin servicios externos) ----
+export interface IncidentGroup {
+  id: string
+  zoneId: string | null
+  zone: string | null
+  type: IncidentType
+  incidentIds: string[]
+  sampleTitle: string
+}
+
+export interface Classification {
+  type: IncidentType
+  priority: IncidentPriority
+  confidence: number
+  reasons: string[]
+}
+
+export interface StaffCandidate {
+  id: string
+  name: string
+  role: string
+  zoneId?: string | null
+  location?: GeoPoint | null
+}
+
+export interface DispatchSuggestion {
+  incidentId: string
+  staffId: string
+  staffName: string
+  distanceM: number | null
+  etaMin: number | null
+  urgency: number
+  reason: string
+}
+
+export interface PatternSummary {
+  byHour: number[]
+  byWeekday: number[]
+  byType: Record<string, number>
+  peakHour: number | null
+  peakWeekday: number | null
 }

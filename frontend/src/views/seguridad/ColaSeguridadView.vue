@@ -10,8 +10,16 @@ const router = useRouter()
 const emergency = useEmergencyStore()
 
 // Cola de seguridad: solo incidents.type = 'seguridad' (RLS lo refuerza).
-const { store, items, zoneFilter, statusFilter, hideClosed, pendingCount, inProgressCount } =
-  useIncidentQueue('seguridad')
+const {
+  store,
+  items,
+  zoneFilter,
+  statusFilter,
+  hideClosed,
+  reportedCount,
+  assignedCount,
+  inAttentionCount,
+} = useIncidentQueue('seguridad')
 
 onMounted(() => {
   store.fetchIncidentsByType('seguridad')
@@ -31,7 +39,7 @@ function open(incident: Incident) {
       <div>
         <h1>Cola de incidentes</h1>
         <p class="text-muted">
-          {{ pendingCount }} pendientes · {{ inProgressCount }} en proceso
+          {{ reportedCount }} reportados · {{ assignedCount }} asignados · {{ inAttentionCount }} en atención
           <template v-if="emergency.activePanics.length > 0">
             ·  {{ emergency.activePanics.length }} alertas de pánico
           </template>

@@ -4,10 +4,12 @@ import { createUser, getProfiles, updateProfile } from '@backend/api/usersApi'
 import { getDepartments, getZones } from '@backend/api/zonesApi'
 import { ROLE_LABELS } from '@/navigation/roleNav'
 import type { Profile, Role } from '@backend/types'
+import { useAuth } from '@/composables/useAuth'
 
-const ROLES: Role[] = ['usuario', 'seguridad', 'ti', 'admin']
+const ROLES: Role[] = ['usuario', 'seguridad', 'ti']
 
 const profiles = ref<Profile[]>([])
+const { isLicenseReadOnly } = useAuth()
 const departments = ref<{ id: string; name: string }[]>([])
 const zones = ref<{ id: string; name: string }[]>([])
 const loading = ref(true)
@@ -115,7 +117,7 @@ const zoneOf = (zoneId: string | null | undefined) => zones.value.find((z) => z.
     <header class="page-header">
       <div>
         <h1>Gestión de usuarios</h1>
-        <p class="text-muted">Alta cerrada: solo un administrador puede crear cuentas y asignar el rol.</p>
+        <p class="text-muted">Solo puedes crear y administrar personal y usuarios de tu universidad.</p>
       </div>
       <div class="page-header__actions">
         <router-link class="btn btn--ghost" to="/settings">← Configuración</router-link>
@@ -128,6 +130,7 @@ const zoneOf = (zoneId: string | null | undefined) => zones.value.find((z) => z.
     <section class="card users__card">
       <h2>{{ editingId ? 'Editar usuario' : 'Crear usuario' }}</h2>
       <form class="users__form" @submit.prevent="submit">
+        <fieldset class="users__fields" :disabled="isLicenseReadOnly">
         <label class="field">
           <span>Nombre completo</span>
           <input v-model.trim="form.fullName" required placeholder="Ej. Ana Ramírez" />
@@ -188,17 +191,18 @@ const zoneOf = (zoneId: string | null | undefined) => zones.value.find((z) => z.
           {{ form.email || 'sin correo' }}
         </p>
 
+        </fieldset>
         <footer class="users__foot">
           <button
             v-if="editingId"
             class="btn btn--ghost"
             type="button"
-            :disabled="creating"
+            :disabled="isLicenseReadOnly || creating"
             @click="cancelEdit"
           >
             Cancelar edición
           </button>
-          <button class="btn" type="submit" :disabled="creating">
+          <button class="btn" type="submit" :disabled="isLicenseReadOnly || creating">
             {{ creating ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Crear usuario' }}
           </button>
         </footer>
@@ -237,7 +241,7 @@ const zoneOf = (zoneId: string | null | undefined) => zones.value.find((z) => z.
               <td class="text-muted">{{ zoneOf(profile.zoneId) ?? '—' }}</td>
               <td class="text-muted">{{ profile.phone ?? '—' }}</td>
               <td>
-                <button class="btn btn--ghost btn--small" type="button" @click="startEdit(profile)">
+                <button class="btn btn--ghost btn--small" type="button" :disabled="isLicenseReadOnly" @click="startEdit(profile)">
                   Editar
                 </button>
               </td>
@@ -279,6 +283,17 @@ const zoneOf = (zoneId: string | null | undefined) => zones.value.find((z) => z.
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+
+.users__fields {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .field {

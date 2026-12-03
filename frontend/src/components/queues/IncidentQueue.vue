@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Incident, IncidentStatus, Zone } from '@backend/types'
-import { STATUS_LABELS, ageLabel } from '@/composables/useIncidentQueue'
+import { STATUS_LABELS, ageLabel, isIncidentOpen } from '@/composables/useIncidentQueue'
 
 defineProps<{
   incidents: Incident[]
@@ -64,7 +64,7 @@ const emit = defineEmits<{
           <span class="queue__meta text-muted">
             {{ incident.code }} · {{ incident.zone ?? 'Sin zona' }}
             <template v-if="incident.assignedToName"> · {{ incident.assignedToName }}</template>
-            <template v-else-if="incident.status !== 'resuelto'"> · sin asignar</template>
+            <template v-else-if="isIncidentOpen(incident.status)"> · sin asignar</template>
           </span>
         </button>
       </li>

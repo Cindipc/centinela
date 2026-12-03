@@ -159,8 +159,8 @@ def generate_demo_incidents(
             weights=PRIORITY_PROBABILITIES[incident_type],
         )[0]
         status = rng.choices(
-            ("pendiente", "en_proceso", "resuelto", "falsa_alarma"),
-            weights=(0.28, 0.18, 0.48, 0.06),
+            ("reportado", "resuelto"),
+            weights=(0.52, 0.48),
         )[0]
         prefix = "SEC" if incident_type == "seguridad" else "TIC"
         incidents.append(

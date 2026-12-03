@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useIncidentsStore } from '@/stores/incidents'
-import { ageLabel } from '@/composables/useIncidentQueue'
+import IncidentHistory from '@/components/queues/IncidentHistory.vue'
+import IncidentEvidenceGallery from '@/components/incidents/IncidentEvidenceGallery.vue'
+import { ageLabel, isIncidentOpen, STATUS_LABELS } from '@/composables/useIncidentQueue'
 
 const store = useIncidentsStore()
 const router = useRouter()
@@ -17,15 +19,15 @@ const mine = computed(() =>
   )
 )
 
-const open = computed(
-  () => mine.value.filter((i) => i.status === 'pendiente' || i.status === 'en_proceso').length
-)
-
-const CLOSED_STATUSES = ['resuelto', 'falsa_alarma'] as const
-
-const closed = computed(() => mine.value.filter((i) => (CLOSED_STATUSES as readonly string[]).includes(i.status)))
+const open = computed(() => mine.value.filter((i) => isIncidentOpen(i.status)).length)
+const closed = computed(() => mine.value.filter((i) => !isIncidentOpen(i.status)))
+const expanded = ref<string | null>(null)
 
 const typeLabels: Record<string, string> = { seguridad: 'Seguridad', equipo: 'Equipo' }
+
+function toggleHistory(id: string) {
+  expanded.value = expanded.value === id ? null : id
+}
 </script>
 
 <template>
@@ -53,7 +55,9 @@ const typeLabels: Record<string, string> = { seguridad: 'Seguridad', equipo: 'Eq
           </div>
           <div class="report-item__badges">
             <span class="badge" :class="`priority--${incident.priority}`">{{ incident.priority }}</span>
-            <span class="badge" :class="`status--${incident.status}`">{{ incident.status }}</span>
+            <span class="badge" :class="`status--${incident.status}`">
+              {{ STATUS_LABELS[incident.status] }}
+            </span>
           </div>
         </div>
 
@@ -66,12 +70,31 @@ const typeLabels: Record<string, string> = { seguridad: 'Seguridad', equipo: 'Eq
         <footer class="report-item__foot text-muted">
           <span>{{ incident.zone ?? 'Sin zona' }}</span>
           <span v-if="incident.assignedToName">Atiende: {{ incident.assignedToName }}</span>
-          <span v-else-if="incident.status === 'pendiente'">Esperando asignación</span>
+          <span v-else-if="incident.status === 'reportado'">Esperando asignación</span>
+          <button
+            class="report-item__history-btn"
+            type="button"
+            :aria-expanded="expanded === incident.id"
+            @click="toggleHistory(incident.id)"
+          >
+            {{ expanded === incident.id ? 'Ocultar historial' : 'Ver historial' }}
+          </button>
         </footer>
 
         <p v-if="incident.resolutionNote" class="report-item__resolution">
           <strong>Respuesta:</strong> {{ incident.resolutionNote }}
         </p>
+
+        <IncidentHistory
+          v-if="expanded === incident.id"
+          :incident-id="incident.id"
+          :refresh-key="incident.updatedAt"
+        />
+        <IncidentEvidenceGallery
+          v-if="expanded === incident.id"
+          :incident-id="incident.id"
+          :refresh-key="incident.updatedAt"
+        />
       </article>
 
       <div v-if="mine.length === 0 && !store.loading" class="text-muted reports__empty">
@@ -137,6 +160,19 @@ const typeLabels: Record<string, string> = { seguridad: 'Seguridad', equipo: 'Eq
   font-size: 12px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
+}
+
+.report-item__history-btn {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 12px;
+  padding: 0;
+}
+
+.report-item__history-btn:hover {
+  text-decoration: underline;
 }
 
 .report-item__resolution {

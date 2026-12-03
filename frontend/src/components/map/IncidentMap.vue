@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Map as MapboxMap, Marker } from 'mapbox-gl'
+import type { Map as MapLibreMap, Marker } from 'maplibre-gl'
 import type { GeoPoint } from '@backend/types'
 import { useTheme } from '@/composables/useTheme'
+import { MAP_STYLES } from '@backend/config/map'
 
 export interface MapPin {
   id: string
@@ -19,17 +20,12 @@ const props = defineProps<{
 
 const container = ref<HTMLElement | null>(null)
 const ready = ref(false)
-const token = (import.meta.env.VITE_MAPBOX_TOKEN as string | undefined) ?? ''
+const loadError = ref<string | null>(null)
 const { theme } = useTheme()
 
-const MAP_STYLES = {
-  dark: 'mapbox://styles/mapbox/dark-v11',
-  light: 'mapbox://styles/mapbox/light-v11',
-} as const
-
-let map: MapboxMap | null = null
+let map: MapLibreMap | null = null
 let markers: Marker[] = []
-let mapbox: typeof import('mapbox-gl').default | null = null
+let maplibre: typeof import('maplibre-gl') | null = null
 
 const TONE_COLORS: Record<MapPin['tone'], string> = {
   critical: '#ff7a88',
@@ -44,13 +40,13 @@ function clearMarkers() {
 }
 
 function drawPins() {
-  const sdk = mapbox
+  const sdk = maplibre
   if (!map || !sdk) return
   clearMarkers()
   props.pins.forEach((pin) => {
     const element = document.createElement('button')
     element.type = 'button'
-    element.className = 'mapbox-pin'
+    element.className = 'map-pin'
     element.style.background = TONE_COLORS[pin.tone]
     element.style.color = TONE_COLORS[pin.tone]
     element.title = pin.label
@@ -63,23 +59,29 @@ function drawPins() {
 }
 
 onMounted(async () => {
-  if (!token || !container.value) return
-  const [sdk] = await Promise.all([import('mapbox-gl'), import('mapbox-gl/dist/mapbox-gl.css')])
   if (!container.value) return
-  mapbox = sdk.default
-  mapbox.accessToken = token
-  const start: [number, number] = props.center ? [props.center.lng, props.center.lat] : [-90.0036, 20.5873]
-  map = new mapbox.Map({
-    container: container.value,
-    style: MAP_STYLES[theme.value],
-    center: start,
-    zoom: props.zoom ?? 15,
-  })
-  map.addControl(new mapbox.NavigationControl({ showCompass: false }))
-  map.on('load', () => {
-    ready.value = true
-    drawPins()
-  })
+  try {
+    const [sdk] = await Promise.all([
+      import('maplibre-gl'),
+      import('maplibre-gl/dist/maplibre-gl.css'),
+    ])
+    if (!container.value) return
+    maplibre = sdk
+    const start: [number, number] = props.center ? [props.center.lng, props.center.lat] : [-90.0036, 20.5873]
+    map = new sdk.Map({
+      container: container.value,
+      style: MAP_STYLES[theme.value],
+      center: start,
+      zoom: props.zoom ?? 15,
+    })
+    map.addControl(new sdk.NavigationControl({ showCompass: false }))
+    map.on('load', () => {
+      ready.value = true
+      drawPins()
+    })
+  } catch (cause) {
+    loadError.value = cause instanceof Error ? cause.message : 'No se pudo cargar el mapa.'
+  }
 })
 
 onBeforeUnmount(() => {
@@ -103,13 +105,13 @@ watch(theme, (value) => {
 
 <template>
   <div class="map">
-    <div v-if="token" ref="container" class="map__canvas"></div>
-    <div v-else class="map__fallback">
-      <p class="map__fallback-title">Mapa sin configurar</p>
-      <p class="text-muted">
-        Define <code>VITE_MAPBOX_TOKEN</code> en <code>frontend/.env</code> para ver el mapa de Mapbox.
-        La lista de {{ pins.length }} puntos sigue disponible en la cola.
-      </p>
+    <div ref="container" class="map__canvas"></div>
+    <div v-if="loadError" class="map__state card" role="alert">
+      <p class="map__state-title">No se pudo cargar el mapa</p>
+      <p class="text-muted">{{ loadError }}</p>
+    </div>
+    <div v-else-if="!ready" class="map__state card">
+      <p class="map__state-title">Cargando mapa…</p>
     </div>
   </div>
 </template>
@@ -130,35 +132,30 @@ watch(theme, (value) => {
   inset: 0;
 }
 
-.map__fallback {
-  padding: 24px;
+.map__state {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  align-items: center;
   justify-content: center;
-  height: 100%;
-  min-height: 380px;
+  padding: 24px;
   text-align: center;
 }
 
-.map__fallback-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.map__fallback p {
+.map__state p {
   margin: 0;
   font-size: 13px;
 }
 
-.map__fallback code {
-  background: var(--bg-card);
-  padding: 1px 6px;
-  border-radius: 4px;
+.map__state-title {
+  font-size: 16px;
+  font-weight: 600;
 }
 
-:deep(.mapbox-pin) {
+:deep(.map-pin) {
   width: 16px;
   height: 16px;
   border-radius: 50%;

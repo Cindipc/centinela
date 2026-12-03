@@ -2,13 +2,19 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useIncidentsStore } from '@/stores/incidents'
+import { useAuth } from '@/composables/useAuth'
 import { useIncidentAi } from '@/composables/useIncidentAi'
+import { uploadEvidenceFiles } from '@backend/api/evidenceApi'
+import EvidenceFileInput from '@/components/incidents/EvidenceFileInput.vue'
 import type { IncidentInput } from '@backend/types'
 
 const router = useRouter()
 const store = useIncidentsStore()
+const { isLicenseReadOnly } = useAuth()
 const sending = ref(false)
 const success = ref(false)
+const error = ref<string | null>(null)
+const evidenceFiles = ref<File[]>([])
 const {
   configured: aiConfigured,
   analyzing: aiAnalyzing,
@@ -55,11 +61,24 @@ function applySuggestion() {
 }
 
 async function submit() {
+  if (isLicenseReadOnly.value) {
+    error.value = 'La licencia no está activa. La universidad está en modo de solo lectura.'
+    return
+  }
+  error.value = null
   sending.value = true
   try {
-    await store.addIncident(form)
+    const created = await store.addIncident(form)
+    if (evidenceFiles.value.length) {
+      const result = await uploadEvidenceFiles(created.id, evidenceFiles.value)
+      if (result.errors.length) {
+        error.value = `Incidencia ${created.code} creada. Algunas fotos no se subieron: ${result.errors.join(' ')}`
+      }
+    }
     success.value = true
     setTimeout(() => router.push({ name: 'incidents' }), 1200)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'No se pudo registrar la incidencia.'
   } finally {
     sending.value = false
   }
@@ -76,6 +95,11 @@ async function submit() {
     </header>
 
     <form class="card form" @submit.prevent="submit">
+      <p v-if="isLicenseReadOnly" class="form__error" role="status">
+        Servicio en modo de solo lectura: no se pueden registrar incidencias.
+      </p>
+      <p v-if="error" class="form__error" role="alert">{{ error }}</p>
+      <fieldset class="form__fields" :disabled="isLicenseReadOnly">
       <div v-if="success" class="form__success">
         ✓ Incidencia registrada correctamente. Redirigiendo...
       </div>
@@ -103,6 +127,8 @@ async function submit() {
             <option value="equipo">Equipo</option>
           </select>
         </div>
+
+        <EvidenceFileInput v-model="evidenceFiles" :disabled="isLicenseReadOnly || sending" />
 
         <div class="field">
           <span>Categoría</span>
@@ -173,9 +199,10 @@ async function submit() {
         </div>
       </section>
 
+      </fieldset>
       <footer class="form__foot">
         <button type="button" class="btn btn--ghost" @click="router.back()">Cancelar</button>
-        <button type="submit" class="btn" :disabled="sending">
+        <button type="submit" class="btn" :disabled="isLicenseReadOnly || sending">
           {{ sending ? 'Enviando...' : 'Registrar incidencia' }}
         </button>
       </footer>
@@ -190,6 +217,16 @@ async function submit() {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.form__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .form__grid {
@@ -243,6 +280,12 @@ async function submit() {
   padding: 12px 14px;
   border-radius: 10px;
   font-size: 14px;
+}
+
+.form__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
 }
 
 .ai-panel {

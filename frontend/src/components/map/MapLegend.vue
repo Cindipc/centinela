@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PANIC_COLOR, PRIORITY_COLORS, ZONE_COLOR } from '@backend/config/map'
+import { PANIC_COLOR, PRIORITY_COLORS, RISK_COLORS, ZONE_COLOR } from '@backend/config/map'
 import type { IncidentPriority } from '@backend/types'
 
 const priorities: { key: IncidentPriority; label: string; color: string }[] = [
@@ -22,6 +22,13 @@ const priorities: { key: IncidentPriority; label: string; color: string }[] = [
       <li class="legend__item">
         <span class="legend__dot" :style="{ background: ZONE_COLOR, opacity: 0.35 }"></span>
         Zona del campus
+      </li>
+      <li class="legend__item">
+        <span
+          class="legend__dot legend__dot--risk"
+          :style="{ background: RISK_COLORS.medium, opacity: 0.45 }"
+        ></span>
+        Zona de riesgo (IA)
       </li>
       <li class="legend__item">
         <span class="legend__dot legend__dot--panic" :style="{ background: PANIC_COLOR }"></span>
@@ -76,6 +83,11 @@ const priorities: { key: IncidentPriority; label: string; color: string }[] = [
 
 .legend__dot--panic {
   box-shadow: 0 0 8px rgba(255, 45, 85, 0.7);
+}
+
+.legend__dot--risk {
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 3px;
 }
 
 .legend__hint {

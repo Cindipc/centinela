@@ -1,23 +1,33 @@
 // =========================================================
-// useCampusMap — ciclo de vida del mapa Mapbox del campus:
+// useCampusMap — ciclo de vida del mapa MapLibre del campus:
 // inicialización, capas GeoJSON (zonas, incidencias con clusters,
-// heatmap), edificios 3D, cambio de estilo y limpieza al desmontar.
+// heatmap, zonas de riesgo), cambio de estilo y limpieza al desmontar.
 // =========================================================
-import mapboxgl from 'mapbox-gl'
+import {
+  FullscreenControl,
+  GeolocateControl,
+  LngLatBounds,
+  Map as MapLibreMap,
+  Marker,
+  NavigationControl,
+  ScaleControl,
+  type GeoJSONSource,
+  type MapMouseEvent,
+  type MapOptions,
+} from 'maplibre-gl'
 import { ref, shallowRef, type Ref } from 'vue'
 import {
-  BUILDINGS_MIN_ZOOM,
-  BUILDING_COLORS,
   CAMPUS_CENTER,
   DEFAULT_LAYER_VISIBILITY,
-  DEFAULT_PITCH,
   DEFAULT_ZOOM,
   FOCUS_ZOOM,
   MAP_LAYERS,
   MAP_SOURCES,
-  MAPBOX_STYLES,
+  MAP_STYLES,
   PANIC_COLOR,
   RISK_COLORS,
+  SATELLITE_ATTRIBUTION,
+  SATELLITE_TILES,
   ZONE_COLOR,
   ZONE_STROKE_COLOR,
   type LayerVisibility,
@@ -30,10 +40,9 @@ import {
   type MapFeatureCollection,
 } from '@backend/utils/mapGeo'
 import type { GeoPoint, PanicAlert } from '@backend/types'
-import 'mapbox-gl/dist/mapbox-gl.css'
+import 'maplibre-gl/dist/maplibre-gl.css'
 
 export interface CampusMapOptions {
-  token: string
   container: HTMLElement
   /** Centro de la universidad; si no se indica, se usa el centro por defecto. */
   center?: GeoPoint | null
@@ -55,7 +64,7 @@ export interface EditableZone {
 
 export interface CampusMapController {
   ready: Ref<boolean>
-  /** Mensaje de error fatal (token inválido, red, etc.); null si todo va bien. */
+  /** Mensaje de error fatal (red, estilo inaccesible, etc.); null si todo va bien. */
   error: Ref<string | null>
   setBaseStyle: (satellite: boolean) => void
   setZones: (data: MapFeatureCollection) => void
@@ -75,6 +84,25 @@ export interface CampusMapController {
 
 const EMPTY_VISIBILITY: LayerVisibility = { ...DEFAULT_LAYER_VISIBILITY }
 
+const LABEL_FONT = ['Noto Sans Regular']
+
+type MapStyle = NonNullable<MapOptions['style']>
+
+/** Estilo ráster de satélite, sin token (Esri World Imagery). */
+const SATELLITE_STYLE: MapStyle = {
+  version: 8,
+  glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+  sources: {
+    satellite: {
+      type: 'raster',
+      tiles: [SATELLITE_TILES],
+      tileSize: 256,
+      attribution: SATELLITE_ATTRIBUTION,
+    },
+  },
+  layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }],
+}
+
 function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
@@ -85,7 +113,12 @@ function createPanicElement(panic: PanicAlert): HTMLDivElement {
   el.title = `Alerta de pánico · ${panic.userName ?? 'usuario sin nombre'}`
   el.setAttribute('role', 'img')
   el.setAttribute('aria-label', el.title)
-  el.innerHTML = `<span class="panic-marker__pulse"></span><span class="panic-marker__dot" style="background:${PANIC_COLOR}"></span>`
+  const pulse = document.createElement('span')
+  pulse.className = 'panic-marker__pulse'
+  const dot = document.createElement('span')
+  dot.className = 'panic-marker__dot'
+  dot.style.backgroundColor = PANIC_COLOR
+  el.append(pulse, dot)
   return el
 }
 
@@ -100,25 +133,24 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
   let lastZones: MapFeatureCollection = EMPTY_FEATURE_COLLECTION
   let lastIncidents: MapFeatureCollection = EMPTY_FEATURE_COLLECTION
   let lastRiskZones: MapFeatureCollection = EMPTY_FEATURE_COLLECTION
-  let riskZonesVisible = true
   let lastPanics: PanicAlert[] = []
-  const panicMarkers = new Map<string, mapboxgl.Marker>()
+  const panicMarkers = new Map<string, Marker>()
   let resizeObserver: ResizeObserver | null = null
 
   let picking = false
   let zoneEditing = false
-  const zoneEditMarkers: mapboxgl.Marker[] = []
+  const zoneEditMarkers: Marker[] = []
 
-  const map = shallowRef<mapboxgl.Map | null>(null)
+  const map = shallowRef<MapLibreMap | null>(null)
 
-  function baseStyleUrl(): string {
-    if (satellite) return MAPBOX_STYLES.satellite
-    return options.theme === 'light' ? MAPBOX_STYLES.light : MAPBOX_STYLES.dark
+  function baseStyle(): MapStyle {
+    if (satellite) return SATELLITE_STYLE
+    return options.theme === 'light' ? MAP_STYLES.light : MAP_STYLES.dark
   }
 
   // ---------- capas ----------
 
-  function registerLayers(target: mapboxgl.Map): void {
+  function registerLayers(target: MapLibreMap): void {
     if (!target.getSource(MAP_SOURCES.zones)) {
       target.addSource(MAP_SOURCES.zones, { type: 'geojson', data: lastZones })
       target.addLayer({
@@ -142,7 +174,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
           'text-size': 11,
           'text-offset': [0, 1.5],
           'text-anchor': 'top',
-          'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Regular'],
+          'text-font': LABEL_FONT,
         },
         paint: {
           'text-color': options.theme === 'light' ? '#0d2530' : '#e6f6f8',
@@ -159,7 +191,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
           id: MAP_LAYERS.riskFill,
           type: 'fill',
           source: MAP_SOURCES.riskZones,
-          layout: { visibility: riskZonesVisible ? 'visible' : 'none' },
+          layout: { visibility: visibility.riskZones ? 'visible' : 'none' },
           paint: {
             'fill-color': [
               'match',
@@ -170,60 +202,25 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
               RISK_COLORS.high,
               'medium',
               RISK_COLORS.medium,
+              'low',
               RISK_COLORS.low,
+              RISK_COLORS.medium,
             ],
-            'fill-opacity': 0.22,
+            'fill-opacity': 0.25,
           },
         },
         MAP_LAYERS.zonesCircle
       )
       target.addLayer(
         {
-          id: MAP_LAYERS.riskOutline,
+          id: MAP_LAYERS.riskLine,
           type: 'line',
           source: MAP_SOURCES.riskZones,
-          layout: { visibility: riskZonesVisible ? 'visible' : 'none' },
+          layout: { visibility: visibility.riskZones ? 'visible' : 'none' },
           paint: {
-            'line-color': [
-              'match',
-              ['get', 'riskLevel'],
-              'critical',
-              RISK_COLORS.critical,
-              'high',
-              RISK_COLORS.high,
-              'medium',
-              RISK_COLORS.medium,
-              RISK_COLORS.low,
-            ],
-            'line-width': 1.6,
-            'line-opacity': 0.85,
-            'line-dasharray': [2, 1.2],
-          },
-        },
-        MAP_LAYERS.zonesCircle
-      )
-      target.addLayer(
-        {
-          id: MAP_LAYERS.riskLabel,
-          type: 'symbol',
-          source: MAP_SOURCES.riskZones,
-          layout: {
-            visibility: riskZonesVisible ? 'visible' : 'none',
-            'text-field': [
-              'concat',
-              ['coalesce', ['get', 'label'], 'Riesgo'],
-              '\n',
-              ['to-string', ['get', 'incidentCount']],
-              ' reportes',
-            ],
-            'text-size': 10,
-            'text-anchor': 'center',
-            'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Regular'],
-          },
-          paint: {
-            'text-color': options.theme === 'light' ? '#0d2530' : '#fff4f6',
-            'text-halo-color': options.theme === 'light' ? 'rgba(255,255,255,0.92)' : 'rgba(3, 18, 25, 0.92)',
-            'text-halo-width': 1.2,
+            'line-color': '#ffffff',
+            'line-width': 1,
+            'line-opacity': 0.6,
           },
         },
         MAP_LAYERS.zonesCircle
@@ -258,7 +255,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
         layout: {
           'text-field': ['get', 'point_count_abbreviated'],
           'text-size': 12,
-          'text-font': ['DIN Offc Pro Medium', 'Arial Unicode MS Regular'],
+          'text-font': LABEL_FONT,
         },
         paint: { 'text-color': '#032029' },
       })
@@ -318,33 +315,24 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
       })
     }
 
-    // Edificios en 3D (solo estilos que incluyan la capa "building" de composite).
-    if (!target.getLayer(MAP_LAYERS.buildings3d) && target.getSource('composite')) {
-      target.addLayer({
-        id: MAP_LAYERS.buildings3d,
-        source: 'composite',
-        'source-layer': 'building',
-        type: 'fill-extrusion',
-        minzoom: BUILDINGS_MIN_ZOOM,
-        paint: {
-          'fill-extrusion-color': options.theme === 'light' ? BUILDING_COLORS.light : BUILDING_COLORS.dark,
-          'fill-extrusion-height': [
-            'coalesce',
-            ['get', 'render_height'],
-            ['get', 'height'],
-            12,
-          ],
-          'fill-extrusion-base': ['coalesce', ['get', 'render_base_height'], ['get', 'base'], 0],
-          'fill-extrusion-opacity': 0.72,
-        },
-      })
-    }
-
+    repaintSources(target)
     applyVisibility()
     applyPanics()
   }
 
-  function setLayerVisibility(target: mapboxgl.Map, layerId: string, visible: boolean): void {
+  function repaintSources(target: MapLibreMap): void {
+    const sources = [
+      [MAP_SOURCES.zones, lastZones],
+      [MAP_SOURCES.incidents, lastIncidents],
+      [MAP_SOURCES.riskZones, lastRiskZones],
+    ] as const
+    for (const [id, data] of sources) {
+      const source = target.getSource(id) as GeoJSONSource | undefined
+      source?.setData(data as never)
+    }
+  }
+
+  function setLayerVisibility(target: MapLibreMap, layerId: string, visible: boolean): void {
     if (target.getLayer(layerId)) {
       target.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none')
     }
@@ -361,9 +349,8 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
     setLayerVisibility(target, MAP_LAYERS.incClusterCount, visibility.incidents)
     setLayerVisibility(target, MAP_LAYERS.incPoints, visibility.incidents)
     setLayerVisibility(target, MAP_LAYERS.incHeatmap, visibility.heat && visibility.incidents)
-    setLayerVisibility(target, MAP_LAYERS.riskFill, riskZonesVisible)
-    setLayerVisibility(target, MAP_LAYERS.riskOutline, riskZonesVisible)
-    setLayerVisibility(target, MAP_LAYERS.riskLabel, riskZonesVisible)
+    setLayerVisibility(target, MAP_LAYERS.riskFill, visibility.riskZones)
+    setLayerVisibility(target, MAP_LAYERS.riskLine, visibility.riskZones)
   }
 
   function applyPanics(): void {
@@ -379,7 +366,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
         existing.getElement().style.display = visibility.panics ? '' : 'none'
         continue
       }
-      const marker = new mapboxgl.Marker({ element: createPanicElement(panic) })
+      const marker = new Marker({ element: createPanicElement(panic) })
         .setLngLat(toLngLat(point))
         .addTo(target)
       marker.getElement().style.display = visibility.panics ? '' : 'none'
@@ -395,7 +382,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
 
   // ---------- interacción ----------
 
-  /** Forma mínima de lo que devuelve queryRenderedFeatures (varía entre versiones de Mapbox). */
+  /** Forma mínima de lo que devuelve queryRenderedFeatures (varía entre versiones). */
   interface QueriedFeature {
     geometry?: { type: string; coordinates: number[] } | null
     properties?: Record<string, unknown> | null
@@ -405,7 +392,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
     getClusterExpansionZoom: (clusterId: number) => Promise<number>
   }
 
-  function handleMapClick(event: mapboxgl.MapMouseEvent): void {
+  function handleMapClick(event: MapMouseEvent): void {
     const target = map.value
     if (!target) return
     // Modo "Reportar aquí": el clic elige el punto aunque haya una incidencia encima.
@@ -444,7 +431,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
     }
   }
 
-  function handleMouseMove(event: mapboxgl.MapMouseEvent): void {
+  function handleMouseMove(event: MapMouseEvent): void {
     const target = map.value
     if (!target) return
     if (picking) {
@@ -465,40 +452,35 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
   // ---------- inicialización ----------
 
   try {
-    mapboxgl.accessToken = options.token
-    const instance = new mapboxgl.Map({
+    const instance = new MapLibreMap({
       container: options.container,
-      style: baseStyleUrl(),
-        center: [center.lng, center.lat],
-        zoom: DEFAULT_ZOOM,
-      pitch: DEFAULT_PITCH,
-      maxPitch: 70,
+      style: baseStyle(),
+      center: [center.lng, center.lat],
+      zoom: DEFAULT_ZOOM,
     })
-    instance.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), 'top-right')
+    instance.addControl(new NavigationControl({ visualizePitch: true }), 'top-right')
     instance.addControl(
-      new mapboxgl.GeolocateControl({
+      new GeolocateControl({
         positionOptions: { enableHighAccuracy: true },
         trackUserLocation: false,
-        showUserHeading: true,
       }),
       'top-right'
     )
-    instance.addControl(new mapboxgl.FullscreenControl(), 'top-right')
-    instance.addControl(new mapboxgl.ScaleControl({ unit: 'metric' }), 'bottom-left')
+    instance.addControl(new FullscreenControl(), 'top-right')
+    instance.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left')
 
     instance.on('error', (event) => {
       if (ready.value) return
       const message = event.error instanceof Error ? event.error.message : ''
       error.value = message
-        ? `No se pudo cargar el mapa (${message}). Revisa el token de Mapbox.`
-        : 'No se pudo cargar el mapa. Revisa el token de Mapbox y tu conexión.'
+        ? `No se pudo cargar el mapa (${message}). Comprueba tu conexión.`
+        : 'No se pudo cargar el mapa. Comprueba tu conexión.'
     })
 
     instance.once('style.load', () => {
       registerLayers(instance)
       if (!ready.value) {
         ready.value = true
-        instance.setPitch(DEFAULT_PITCH)
         fitToZones()
       }
     })
@@ -523,7 +505,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
     const target = map.value
     if (!target || satellite === useSatellite) return
     satellite = useSatellite
-    target.setStyle(baseStyleUrl())
+    target.setStyle(baseStyle())
     target.once('style.load', () => {
       registerLayers(target)
     })
@@ -532,7 +514,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
   function setData(sourceId: string, data: MapFeatureCollection): void {
     const target = map.value
     if (!target) return
-    const source = target.getSource(sourceId) as mapboxgl.GeoJSONSource | undefined
+    const source = target.getSource(sourceId) as GeoJSONSource | undefined
     source?.setData(data as never)
   }
 
@@ -552,7 +534,7 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
   }
 
   function setRiskZonesVisible(visible: boolean): void {
-    riskZonesVisible = visible
+    visibility = { ...visibility, riskZones: visible }
     applyVisibility()
   }
 
@@ -577,13 +559,13 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
     }
     if (points.length === 0) {
       target.easeTo({
-      center: [center.lng, center.lat],
+        center: [center.lng, center.lat],
         zoom: DEFAULT_ZOOM,
         duration: reducedMotion ? 0 : 700,
       })
       return
     }
-    let bounds = new mapboxgl.LngLatBounds(points[0], points[0])
+    let bounds = new LngLatBounds(points[0], points[0])
     for (const point of points) bounds = bounds.extend(point)
     target.fitBounds(bounds, {
       padding: { top: 70, bottom: 70, left: 70, right: 70 },
@@ -625,8 +607,13 @@ export function useCampusMap(options: CampusMapOptions): CampusMapController {
         el.title = `${zone.name} · arrastra para mover`
         el.setAttribute('role', 'img')
         el.setAttribute('aria-label', el.title)
-        el.innerHTML = `<span class="zone-edit-marker__dot"></span><span class="zone-edit-marker__label">${zone.name}</span>`
-        const marker = new mapboxgl.Marker({ element: el, draggable: true })
+        const dot = document.createElement('span')
+        dot.className = 'zone-edit-marker__dot'
+        const label = document.createElement('span')
+        label.className = 'zone-edit-marker__label'
+        label.textContent = zone.name
+        el.append(dot, label)
+        const marker = new Marker({ element: el, draggable: true })
           .setLngLat(toLngLat(zone.point))
           .addTo(target)
         marker.on('dragend', () => {

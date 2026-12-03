@@ -134,11 +134,11 @@ def rule_suggestion(
     )
 
 
-def merge_ollama_suggestion(
+def merge_claude_suggestion(
     fallback: IncidentSuggestion,
     payload: dict,
 ) -> IncidentSuggestion:
-    """Acepta solo campos válidos de Ollama; nunca deja que cambie el flujo."""
+    """Acepta solo campos válidos de Claude; nunca deja que cambie el flujo."""
     priority = payload.get("priority")
     if priority not in ("low", "medium", "high", "critical"):
         priority = fallback.priority
@@ -169,5 +169,8 @@ def merge_ollama_suggestion(
         recommendedActions=string_list(payload.get("recommendedActions"), fallback.recommendedActions),
         suggestedZone=suggested_zone,
         confidence=confidence,
-        source="ollama",
+        source="claude",
     )
+
+
+merge_ollama_suggestion = merge_claude_suggestion

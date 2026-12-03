@@ -20,7 +20,7 @@ create extension if not exists postgis;
 create type user_role as enum ('usuario', 'seguridad', 'ti', 'admin', 'superadmin');
 create type incident_type as enum ('seguridad', 'equipo');
 create type incident_priority as enum ('low', 'medium', 'high', 'critical');
-create type incident_status as enum ('pendiente', 'en_proceso', 'resuelto', 'falsa_alarma');
+create type incident_status as enum ('reportado', 'asignado', 'en_atencion', 'resuelto');
 create type verification_choice as enum ('confirmo', 'ya_no', 'falso');
 create type equipment_status as enum ('operativo', 'en_reparacion', 'caido', 'con_falla');
 create type panic_status as enum ('activo', 'atendido', 'falsa_alarma');
@@ -92,7 +92,7 @@ create table incidents (
   zone_id uuid references zones(id),
   equipment_id uuid references equipment(id),
   priority incident_priority not null default 'medium',
-  status incident_status not null default 'pendiente',
+  status incident_status not null default 'reportado',
   reported_by uuid references profiles(id),
   assigned_to uuid references profiles(id),
   resolution_note text,

@@ -45,5 +45,21 @@ export const useNotificationsStore = defineStore('notifications', () => {
     notifications.value = notifications.value.map((n) => ({ ...n, read: true }))
   }
 
-  return { notifications, loading, unreadCount, fetchNotifications, listenRealtime, markOne, markAll }
+  function clearSession() {
+    unsubscribe?.()
+    unsubscribe = null
+    notifications.value = []
+    loading.value = false
+  }
+
+  return {
+    notifications,
+    loading,
+    unreadCount,
+    fetchNotifications,
+    listenRealtime,
+    markOne,
+    markAll,
+    clearSession,
+  }
 })

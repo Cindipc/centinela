@@ -34,6 +34,7 @@ const EMPTY_VISIBILITY: LayerVisibility = {
   incidents: true,
   heat: false,
   panics: true,
+  riskZones: true,
 }
 
 const OSM_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'

@@ -9,6 +9,8 @@ import type {
   PanicAlert,
   GeoPoint,
   DbIncidentRow,
+  DbIncidentHistoryRow,
+  IncidentHistoryEntry,
   DbEquipmentRow,
   DbNotificationRow,
   DbProfileRow,
@@ -46,14 +48,20 @@ export function mapProfile(row: DbProfileRow, email = ''): Profile {
 // PostgREST devuelve geography como GeoJSON (objeto o texto JSON) o como WKB
 // hex. Se normaliza a { lat, lng } para pintar en el mapa.
 export function parsePoint(value: unknown): GeoPoint | null {
-  if (!value) return null
+  if (value === null || value === undefined) return null
+  if (Array.isArray(value)) return parsePoint({ type: 'Point', coordinates: value })
   if (typeof value === 'string') {
     const text = value.trim()
-    if (text.startsWith('{')) return parsePoint(JSON.parse(text))
-    if (/^[0-9a-f]{18}$/i.test(text)) return parseEwkbHex(text)
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try {
+        return parsePoint(JSON.parse(text))
+      } catch {
+        return null
+      }
+    }
+    if (/^(?:[0-9a-f]{2}){21,}$/i.test(text)) return parseEwkbHex(text)
     return null
   }
-  if (Array.isArray(value)) return parsePoint({ type: 'Point', coordinates: value })
   if (typeof value === 'object') {
     const coords = (value as { coordinates?: unknown }).coordinates
     if (Array.isArray(coords) && coords.length >= 2) {
@@ -66,16 +74,22 @@ export function parsePoint(value: unknown): GeoPoint | null {
 }
 
 function parseEwkbHex(hex: string): GeoPoint | null {
-  const bytes = hex.match(/../g)
-  if (!bytes || bytes.length < 9) return null
-  const littleEndian = bytes[0] === '01'
-  const read = (from: number, to: number) => {
-    const chunk = bytes.slice(from, to)
-    return Number(BigInt('0x' + (littleEndian ? chunk.reverse().join('') : chunk.join(''))))
-  }
   try {
-    const lng = read(1, 5)
-    const lat = read(5, 9)
+    const bytes = new Uint8Array(hex.length / 2)
+    for (let i = 0; i < bytes.length; i++) {
+      const byte = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+      if (!Number.isFinite(byte)) return null
+      bytes[i] = byte
+    }
+    if (bytes.length < 5) return null
+    const littleEndian = bytes[0] === 1
+    const view = new DataView(bytes.buffer)
+    const geometryType = view.getUint32(1, littleEndian)
+    if ((geometryType & 0xff) !== 1) return null
+    const coordinatesAt = (geometryType & 0x20000000) !== 0 ? 9 : 5
+    if (bytes.length < coordinatesAt + 16) return null
+    const lng = view.getFloat64(coordinatesAt, littleEndian)
+    const lat = view.getFloat64(coordinatesAt + 8, littleEndian)
     return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null
   } catch {
     return null
@@ -85,7 +99,7 @@ function parseEwkbHex(hex: string): GeoPoint | null {
 // ================= Incidents =================
 export const INCIDENT_SELECT = `
   id, code, organization_id, type, category, title, description, photo_url, location,
-  zone_id, equipment_id, priority, status, reported_by, assigned_to,
+  zone_id, location_source, location_accuracy_m, equipment_id, priority, status, reported_by, assigned_to,
   resolution_note, created_at, updated_at, resolved_at,
   zones(name, location),
   reporter:reported_by(full_name),
@@ -105,6 +119,8 @@ export function mapIncident(row: DbIncidentRow): Incident {
     zoneId: row.zone_id ?? null,
     zone: row.zones?.name ?? null,
     location: parsePoint(row.location) ?? parsePoint(row.zones?.location),
+    locationSource: row.location_source ?? null,
+    locationAccuracyM: row.location_accuracy_m ?? null,
     equipmentId: row.equipment_id ?? null,
     priority: row.priority,
     status: row.status,
@@ -116,6 +132,29 @@ export function mapIncident(row: DbIncidentRow): Incident {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     resolvedAt: row.resolved_at ?? null,
+  }
+}
+
+export const INCIDENT_HISTORY_SELECT = `
+  id, organization_id, incident_id, from_status, to_status,
+  changed_by, assigned_to, note, created_at,
+  actor:changed_by(full_name),
+  assignee:assigned_to(full_name)
+`
+
+export function mapIncidentHistory(row: DbIncidentHistoryRow): IncidentHistoryEntry {
+  return {
+    id: row.id,
+    organizationId: row.organization_id ?? null,
+    incidentId: row.incident_id,
+    fromStatus: row.from_status ?? null,
+    toStatus: row.to_status,
+    changedBy: row.changed_by ?? null,
+    changedByName: row.actor?.full_name ?? null,
+    assignedTo: row.assigned_to ?? null,
+    assignedToName: row.assignee?.full_name ?? null,
+    note: row.note ?? null,
+    createdAt: row.created_at,
   }
 }
 
@@ -144,7 +183,7 @@ export function mapEquipment(row: DbEquipmentRow): Equipment {
 
 // ================= Notifications =================
 export const NOTIFICATION_SELECT = `
-  id, organization_id, title, message, related_incident_id, is_read, created_at,
+  id, organization_id, title, message, related_incident_id, related_maintenance_schedule_id, is_read, created_at,
   incident:incidents(title)
 `
 
@@ -155,6 +194,7 @@ export function mapNotification(row: DbNotificationRow): Notification {
     title: row.title,
     message: row.message ?? null,
     relatedIncidentId: row.related_incident_id ?? null,
+    relatedMaintenanceScheduleId: row.related_maintenance_schedule_id ?? null,
     relatedIncidentTitle: row.incident?.title ?? null,
     read: row.is_read,
     createdAt: row.created_at,

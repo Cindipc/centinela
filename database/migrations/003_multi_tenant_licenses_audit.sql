@@ -1220,7 +1220,7 @@ begin
     'incidents', (select count(*) from public.incidents),
     'open_incidents', (
       select count(*) from public.incidents
-      where status not in ('resuelto', 'falsa_alarma')
+      where status <> 'resuelto'
     ),
     'panic_alerts_active', (select count(*) from public.panic_alerts where status = 'activo'),
     'equipment', (select count(*) from public.equipment)
@@ -1352,7 +1352,7 @@ begin
     from public.incidents i
     where i.organization_id = p_org
       and i.location is not null
-      and i.status not in ('resuelto', 'falsa_alarma')
+      and i.status <> 'resuelto'
       and i.created_at >= now() - make_interval(days => greatest(1, p_days))
   ),
   clustered as (
@@ -1410,7 +1410,7 @@ begin
     count(i.id) as total_incidents,
     count(i.id) filter (where i.type = 'seguridad') as security_incidents,
     count(i.id) filter (where i.type = 'equipo') as equipment_incidents,
-    count(i.id) filter (where i.status not in ('resuelto', 'falsa_alarma')) as open_incidents,
+    count(i.id) filter (where i.status <> 'resuelto') as open_incidents,
     max(i.created_at) as last_incident,
     st_y(z.location::geometry) as latitude,
     st_x(z.location::geometry) as longitude
@@ -1453,7 +1453,7 @@ begin
     count(*) filter (where i.type = 'seguridad') as security,
     count(*) filter (where i.type = 'equipo') as equipment,
     count(*) filter (where i.priority = 'critical') as critical,
-    count(*) filter (where i.status in ('resuelto', 'falsa_alarma')) as resolved
+    count(*) filter (where i.status = 'resuelto') as resolved
   from public.incidents i
   where i.organization_id = p_org
     and i.created_at >= now() - make_interval(days => greatest(1, p_days))

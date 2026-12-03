@@ -91,7 +91,7 @@ def rank_duplicates(
     filtered = [
         item
         for item in candidates
-        if item.type == incident_type and item.status not in ("resuelto", "falsa_alarma")
+        if item.type == incident_type and item.status != "resuelto"
     ]
     if not filtered:
         return []

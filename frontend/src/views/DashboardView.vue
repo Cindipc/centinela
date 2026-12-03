@@ -4,6 +4,7 @@ import { useIncidentsStore } from '@/stores/incidents'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useAuth } from '@/composables/useAuth'
 import StatsCard from '@/components/dashboard/StatsCard.vue'
+import LicenseUsageCard from '@/components/dashboard/LicenseUsageCard.vue'
 import ZoneActivityList from '@/components/dashboard/ZoneActivityList.vue'
 import MapCanvas from '@/components/map/MapCanvas.vue'
 import AiInsightsPanel from '@/components/dashboard/AiInsightsPanel.vue'
@@ -25,7 +26,7 @@ onMounted(() => {
   notificationsStore.listenRealtime()
 })
 
-const isOpen = (s: string) => s !== 'resuelto' && s !== 'falsa_alarma'
+const isOpen = (s: string) => s !== 'resuelto'
 
 const openIncidents = computed(() => incidentsStore.incidents.filter((i) => isOpen(i.status)))
 const criticalIncidents = computed(() =>
@@ -79,6 +80,7 @@ const zoneActivity = computed(() => {
         <span>Licencia {{ license.status }} · vence {{ license.endDate }}</span>
       </div>
     </header>
+    <LicenseUsageCard v-if="isAdmin" />
 
     <section class="stats-grid">
       <StatsCard label="Incidencias abiertas" :value="openIncidents.length" tone="warning" />

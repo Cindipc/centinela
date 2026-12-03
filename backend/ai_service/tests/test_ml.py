@@ -13,7 +13,7 @@ def incident(
     zone_name: str = "Laboratorio B",
     incident_type: str = "equipo",
     priority: str = "medium",
-    status: str = "pendiente",
+    status: str = "reportado",
 ) -> StoredIncident:
     return StoredIncident(
         id=f"00000000-0000-4000-8000-{index:012d}",

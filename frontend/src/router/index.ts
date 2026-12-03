@@ -15,6 +15,8 @@ import AuditLogsView from '@/views/AuditLogsView.vue'
 import SuperadminDashboardView from '@/views/superadmin/SuperadminDashboardView.vue'
 import OrganizationsView from '@/views/superadmin/OrganizationsView.vue'
 import LicensesView from '@/views/superadmin/LicensesView.vue'
+import OrganizationDetailView from '@/views/superadmin/OrganizationDetailView.vue'
+import AdministratorsView from '@/views/superadmin/AdministratorsView.vue'
 import LoginView from '@/views/LoginView.vue'
 import InicioView from '@/views/usuario/InicioView.vue'
 import ReportarView from '@/views/usuario/ReportarView.vue'
@@ -28,10 +30,12 @@ import DetalleTicketView from '@/views/ti/DetalleTicketView.vue'
 
 const SUPERADMIN: Role[] = ['superadmin']
 const ADMIN: Role[] = ['admin']
-const ADMIN_AUDIT: Role[] = ['admin', 'superadmin']
+const ADMIN_TI: Role[] = ['admin', 'ti']
+const ADMIN_AUDIT: Role[] = ['superadmin']
 const SEGURIDAD: Role[] = ['seguridad']
 const TI: Role[] = ['ti']
 const USUARIO: Role[] = ['usuario']
+const CAMPUS_ROLES: Role[] = ['admin', 'seguridad', 'ti', 'usuario']
 
 const router = createRouter({
   history: createWebHistory(),
@@ -42,6 +46,18 @@ const router = createRouter({
 
     // ---- Login (única pantalla de acceso para todos los roles) ----
     { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
+    {
+      path: '/cambiar-contrasena',
+      name: 'password-change',
+      component: () => import('@/views/PasswordChangeView.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/servicio-suspendido',
+      name: 'service-suspended',
+      component: () => import('@/views/ServiceSuspendedView.vue'),
+      meta: { public: true },
+    },
 
     // ---- Panel global del superadmin ----
     {
@@ -63,6 +79,19 @@ const router = createRouter({
       meta: { roles: SUPERADMIN },
     },
     {
+      path: '/superadmin/administradores',
+      name: 'superadmin-administrators',
+      component: AdministratorsView,
+      meta: { roles: SUPERADMIN },
+    },
+    {
+      path: '/superadmin/universidad/:organizationId',
+      name: 'superadmin-organization-detail',
+      component: OrganizationDetailView,
+      meta: { roles: SUPERADMIN },
+      props: true,
+    },
+    {
       path: '/auditoria',
       name: 'audit',
       component: AuditLogsView,
@@ -75,13 +104,14 @@ const router = createRouter({
     { path: '/new-report', name: 'new-report', component: NewReportView, meta: { roles: ADMIN } },
     { path: '/emergency', name: 'emergency', component: EmergencyView, meta: { roles: ADMIN } },
     { path: '/inventory', name: 'inventory', component: InventoryView, meta: { roles: ADMIN } },
-    { path: '/notifications', name: 'notifications', component: NotificationsView, meta: { roles: ADMIN } },
+    { path: '/estadisticas', name: 'statistics', component: () => import('@/views/StatisticsView.vue'), meta: { roles: ADMIN } },
+    { path: '/notifications', name: 'notifications', component: NotificationsView, meta: { roles: ADMIN_TI } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { roles: ADMIN } },
     { path: '/configuracion/usuarios', name: 'users', component: UsersView, meta: { roles: ADMIN } },
 
     // ---- Mapa del campus (accesible a todos los roles autenticados;
     //      los datos que se ven los limita RLS, no el frontend) ----
-    { path: '/mapa', name: 'mapa', component: MapView },
+    { path: '/mapa', name: 'mapa', component: MapView, meta: { roles: CAMPUS_ROLES } },
 
     // ---- Rol usuario ----
     { path: '/inicio', name: 'inicio', component: InicioView, meta: { roles: USUARIO } },
@@ -102,6 +132,7 @@ const router = createRouter({
 
     // ---- Rol TI ----
     { path: '/ti/tickets', name: 'ti-tickets', component: ColaTicketsView, meta: { roles: TI } },
+    { path: '/maintenance', name: 'maintenance', component: () => import('@/views/MaintenanceView.vue'), meta: { roles: ['admin', 'ti'] } },
     {
       path: '/ti/ticket/:id',
       name: 'ti-ticket',
@@ -122,7 +153,22 @@ router.beforeEach(async (to) => {
 
   // Sin sesión: todo (menos el login) es inaccesible.
   if (!auth.isAuthenticated) {
-    return to.meta.public ? true : { name: 'login', query: { redirect: to.fullPath } }
+    return to.meta.public && to.name !== 'password-change' && to.name !== 'service-suspended'
+      ? true
+      : to.name === 'password-change' || to.name === 'service-suspended'
+        ? { name: 'login' }
+        : { name: 'login', query: { redirect: to.fullPath } }
+  }
+
+  if (auth.isServiceSuspended) {
+    return to.name === 'service-suspended' ? true : { name: 'service-suspended' }
+  }
+
+  if (auth.mustChangePassword) {
+    return to.name === 'password-change' ? true : { name: 'password-change' }
+  }
+  if (to.name === 'password-change' || to.name === 'service-suspended') {
+    return home
   }
 
   // Con sesión: el login y la raíz redirigen a la vista del rol.

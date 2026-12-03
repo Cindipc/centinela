@@ -11,7 +11,7 @@ import sklearn
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import ollama, rules
+from . import claude, rules
 from .assignment import suggest_staff
 from .auth import get_optional_auth_context, repository, resolve_organization
 from .config import Settings, get_settings
@@ -80,7 +80,7 @@ app = FastAPI(
     version=VERSION,
     description=(
         "Gateway de IA para Centinela: scikit-learn (hotspots/patrones/clustering), "
-        "DL4J (clasificación/priorización) y Ollama (resúmenes)."
+        "DL4J (clasificación/priorización) y Claude (resúmenes)."
     ),
     lifespan=lifespan,
 )
@@ -318,11 +318,11 @@ async def health(
     java: JavaClient = request.app.state.java
     repo: SupabaseRepository | None = request.app.state.repository
     java_health = await java.health()
-    ollama_health = await ollama.model_status(client, settings)
+    claude_health = await claude.model_status(client, settings)
     java_ok = java_health.get("status") == "ok"
-    ollama_ok = ollama_health.get("status") == "ok"
+    claude_ok = claude_health.get("status") == "ok"
     return {
-        "status": "ok" if java_ok and ollama_ok else "degraded",
+        "status": "ok" if java_ok and claude_ok else "degraded",
         "service": "centinela-ai-python",
         "version": VERSION,
         "python": sys.version.split()[0],
@@ -330,12 +330,29 @@ async def health(
         "numpy": numpy.__version__,
         "authRequired": settings.ai_auth_required,
         "syntheticFallback": settings.allow_synthetic,
+        "services": [
+            {"name": "python", "status": "ok", "version": VERSION},
+            {
+                "name": "java",
+                "status": "ok" if java_ok else "degraded",
+                "detail": java_health.get("detail"),
+            },
+            {
+                "name": "claude",
+                "status": "ok" if claude_ok else "degraded",
+                "detail": (
+                    "Claude configurado"
+                    if claude_health.get("configured")
+                    else "Falta ANTHROPIC_API_KEY"
+                ),
+            },
+        ],
         "models": {
             "hotspots": "DBSCAN + haversine (scikit-learn)",
             "patterns": "TF-IDF + KMeans + pandas (scikit-learn)",
             "clustering": "TF-IDF + DBSCAN coseno (scikit-learn)",
             "classification": "DL4J MLP (Java gateway)",
-            "narrative": settings.ollama_model,
+            "narrative": settings.claude_model,
         },
         "dependencies": {
             "supabase": {
@@ -343,7 +360,7 @@ async def health(
                 "authRequired": settings.ai_auth_required,
             },
             "java": java_health,
-            "ollama": ollama_health,
+            "claude": claude_health,
         },
     }
 
@@ -378,7 +395,7 @@ async def suggest(
     if classification.source == "dl4j":
         base.source = "dl4j"
     if body.narrative:
-        narrative = await ollama.suggest_narrative(
+        narrative = await claude.suggest_narrative(
             request.app.state.client,
             settings,
             body.type,
@@ -389,7 +406,7 @@ async def suggest(
         )
         if narrative:
             base.summary = narrative
-            base.source = "ollama"
+            base.source = "claude"
     return base
 
 
@@ -403,7 +420,7 @@ async def analyze_image(
 ) -> ImageAnalysis:
     organization = await resolve_organization(context, repo, settings, body.organizationId)
     del organization
-    result = await ollama.analyze_image(
+    result = await claude.analyze_image(
         request.app.state.client,
         settings,
         body.image_base64,
@@ -414,7 +431,7 @@ async def analyze_image(
     if result is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            "Ollama no está disponible o el modelo de visión no está instalado.",
+            "Claude no está disponible o el modelo de visión no está instalado.",
         )
     return result
 
@@ -539,7 +556,7 @@ async def hotspots(
     )
     narrative = None
     if body.narrative and result:
-        summary_result = await ollama.summarize(
+        summary_result = await claude.summarize(
             request.app.state.client,
             settings,
             "hotspots",
@@ -578,7 +595,7 @@ async def patterns(
     elif not filtered:
         result.summary = warning or result.summary
     if body.narrative and filtered:
-        summary_result = await ollama.summarize(
+        summary_result = await claude.summarize(
             request.app.state.client,
             settings,
             "patterns",
@@ -589,6 +606,7 @@ async def patterns(
     return result
 
 
+@app.post("/ai/clusters", response_model=ClusterResponse)
 @app.post("/ai/cluster", response_model=ClusterResponse)
 async def cluster(
     body: ClusterRequest,
@@ -617,7 +635,7 @@ async def cluster(
     )
     narrative = None
     if body.narrative and result:
-        summary_result = await ollama.summarize(
+        summary_result = await claude.summarize(
             request.app.state.client,
             settings,
             "patterns",
@@ -756,7 +774,7 @@ async def assign(
     narrative = None
     if body.narrative and suggestions:
         payload = [item.model_dump() for item in suggestions]
-        narrative = await ollama.assignment_narrative(
+        narrative = await claude.assignment_narrative(
             request.app.state.client,
             settings,
             body.title,
@@ -808,7 +826,7 @@ async def summary(
             )
             payload = _hotspots_narrative_context(hotspots_result, len(filtered))
 
-    return await ollama.summarize(
+    return await claude.summarize(
         request.app.state.client,
         settings,
         body.kind,

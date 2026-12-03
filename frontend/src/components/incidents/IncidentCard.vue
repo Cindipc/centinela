@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Incident } from '@backend/types'
+import { STATUS_LABELS } from '@/composables/useIncidentQueue'
 
 defineProps<{
   incident: Incident
@@ -8,13 +9,6 @@ defineProps<{
 const typeLabels: Record<string, string> = {
   seguridad: 'Seguridad',
   equipo: 'Equipo',
-}
-
-const statusLabels: Record<string, string> = {
-  pendiente: 'Pendiente',
-  en_proceso: 'En proceso',
-  resuelto: 'Resuelta',
-  falsa_alarma: 'Falsa alarma',
 }
 
 function formatDate(iso: string): string {
@@ -31,7 +25,7 @@ function formatDate(iso: string): string {
   <article class="card incident-card">
     <div class="incident-card__head">
       <span class="badge" :class="`priority--${incident.priority}`">{{ incident.priority }}</span>
-      <span class="badge" :class="`status--${incident.status}`">{{ statusLabels[incident.status] }}</span>
+      <span class="badge" :class="`status--${incident.status}`">{{ STATUS_LABELS[incident.status] }}</span>
     </div>
     <h3 class="incident-card__title">{{ incident.title }}</h3>
     <p class="incident-card__desc">{{ incident.description ?? 'Sin descripción.' }}</p>

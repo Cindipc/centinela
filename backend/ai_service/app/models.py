@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 IncidentType = Literal["seguridad", "equipo"]
 IncidentPriority = Literal["low", "medium", "high", "critical"]
-IncidentStatus = Literal["pendiente", "en_proceso", "resuelto", "falsa_alarma"]
+IncidentStatus = Literal["reportado", "asignado", "en_atencion", "resuelto"]
 DuplicateSource = Literal["postgis", "rules", "unavailable"]
 
 
@@ -51,7 +51,7 @@ class IncidentSuggestion(BaseModel):
     recommendedActions: list[str]
     suggestedZone: str | None
     confidence: float
-    source: Literal["ollama", "rules", "unavailable"]
+    source: Literal["claude", "rules", "unavailable"]
 
 
 class ImageAnalysisRequest(AiBaseRequest):
@@ -67,7 +67,7 @@ class ImageAnalysis(BaseModel):
     observations: list[str]
     safetyConcerns: list[str]
     confidence: float
-    source: Literal["ollama", "unavailable"]
+    source: Literal["claude", "unavailable"]
 
 
 class DuplicateRequest(AiBaseRequest):

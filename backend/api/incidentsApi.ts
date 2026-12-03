@@ -1,7 +1,13 @@
 import { getSupabase } from '../supabase/client'
 import { findZoneIdByName } from './zonesApi'
-import { INCIDENT_SELECT, mapIncident } from './mappers'
-import type { Incident, IncidentInput, GeoPoint } from '../types'
+import {
+  INCIDENT_SELECT,
+  INCIDENT_HISTORY_SELECT,
+  mapIncident,
+  mapIncidentHistory,
+} from './mappers'
+import type { Incident, IncidentInput, IncidentHistoryEntry, GeoPoint } from '../types'
+import { assertLicenseWritable } from '../utils/licenseAccess'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PHOTO_BUCKET = 'incidents'
@@ -45,16 +51,29 @@ function toGeoJson(point: GeoPoint) {
   return { type: 'Point', coordinates: [point.lng, point.lat] }
 }
 
-export async function getIncidents(organizationId?: string | null): Promise<Incident[]> {
+export async function getIncidents(
+  organizationId?: string | null,
+  sinceDays = 180
+): Promise<Incident[]> {
   const supabase = getSupabase()
-  let query = supabase
-    .from('incidents')
-    .select(INCIDENT_SELECT)
-    .order('created_at', { ascending: false })
-  if (organizationId) query = query.eq('organization_id', organizationId)
-  const { data, error } = await query
-  if (error) throw error
-  return (data ?? []).map((r) => mapIncident(r as never))
+  const since = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000).toISOString()
+  const PAGE_SIZE = 1000
+  const result: Incident[] = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let query = supabase
+      .from('incidents')
+      .select(INCIDENT_SELECT)
+      .gte('created_at', since)
+      .order('created_at', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1)
+    if (organizationId) query = query.eq('organization_id', organizationId)
+    const { data, error } = await query
+    if (error) throw error
+    const page = (data ?? []).map((r) => mapIncident(r as never))
+    result.push(...page)
+    if (page.length < PAGE_SIZE) break
+  }
+  return result
 }
 
 /** Incidencias de un solo tipo (capa de la cola de seguridad o de TI). */
@@ -81,10 +100,23 @@ export async function getIncident(id: string): Promise<Incident | null> {
   return data ? mapIncident(data as never) : null
 }
 
+/** Historial de estados de un reporte, del más antiguo al más reciente. */
+export async function getIncidentHistory(incidentId: string): Promise<IncidentHistoryEntry[]> {
+  const supabase = getSupabase()
+  const { data, error } = await supabase
+    .from('incident_status_history')
+    .select(INCIDENT_HISTORY_SELECT)
+    .eq('incident_id', incidentId)
+    .order('created_at', { ascending: true })
+  if (error) throw error
+  return (data ?? []).map((r) => mapIncidentHistory(r as never))
+}
+
 export async function createIncident(
   input: IncidentInput,
   reporter: { id: string; name: string }
 ): Promise<Incident> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const zoneId = await findZoneIdByName(input.zone)
   const assignedToId = await resolveProfileId(input.assignedTo)
@@ -98,12 +130,15 @@ export async function createIncident(
         category: input.category ?? null,
         title: input.title,
         description: input.description ?? null,
+        /** @deprecated Usa incident_evidence vía uploadEvidence. */
         photo_url: input.photoUrl ?? null,
         location: input.location ? toGeoJson(input.location) : null,
+        location_source: input.location ? (input.locationSource ?? 'manual') : null,
+        location_accuracy_m: input.location ? (input.locationAccuracyM ?? null) : null,
         zone_id: zoneId,
         equipment_id: input.equipmentId ?? null,
         priority: input.priority,
-        status: input.status ?? 'pendiente',
+        status: input.status ?? 'reportado',
         reported_by: reporter.id,
         assigned_to: assignedToId,
       })
@@ -115,7 +150,7 @@ export async function createIncident(
   throw new Error('No se pudo asignar un código único a la incidencia.')
 }
 
-/** Sube una foto al bucket de Storage y devuelve su URL pública. */
+/** @deprecated Usa `uploadEvidence` de `api/evidenceApi.ts` en los reportes nuevos. */
 export async function uploadIncidentPhoto(file: File): Promise<string> {
   const supabase = getSupabase()
   const organizationId = await currentOrganizationId()
@@ -139,6 +174,7 @@ export async function uploadIncidentPhoto(file: File): Promise<string> {
 }
 
 export async function updateIncident(id: string, patch: Partial<Incident>): Promise<Incident> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const dbPatch: Record<string, unknown> = {}
 
@@ -160,9 +196,6 @@ export async function updateIncident(id: string, patch: Partial<Incident>): Prom
   if (patch.zone !== undefined) dbPatch.zone_id = await findZoneIdByName(patch.zone)
   if (patch.assignedTo !== undefined) dbPatch.assigned_to = await resolveProfileId(patch.assignedTo)
 
-  if (patch.status === 'resuelto') dbPatch.resolved_at = new Date().toISOString()
-  if (patch.status && patch.status !== 'resuelto') dbPatch.resolved_at = null
-
   if (Object.keys(dbPatch).length === 0) {
     return (await getIncident(id))!
   }
@@ -178,6 +211,7 @@ export async function updateIncident(id: string, patch: Partial<Incident>): Prom
 }
 
 export async function deleteIncident(id: string): Promise<void> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const { error } = await supabase.from('incidents').delete().eq('id', id)
   if (error) throw error

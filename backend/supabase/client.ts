@@ -34,3 +34,10 @@ export function getSupabase(): SupabaseClient {
 
   return supabase
 }
+
+export function getSupabaseUrl(): string {
+  if (!SUPABASE_URL) {
+    throw new Error('Supabase no configurado. Rellena VITE_SUPABASE_URL.')
+  }
+  return SUPABASE_URL
+}

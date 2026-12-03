@@ -267,9 +267,9 @@ do $$
 begin
   if (select count(*) from public.incidents) = 0 then
     insert into public.incidents (id, code, type, category, title, description, zone_id, priority, status, reported_by, assigned_to, created_at) values
-      ('00000000-0000-4000-c000-000000000001', 'SEC-0001', 'seguridad', 'persona sospechosa', 'Intento de ingreso sin credencial', 'Persona intentó cruzar la garita 3 sin acreditación.', '00000000-0000-4000-a000-000000000001', 'high', 'en_proceso', '00000000-0000-4000-e000-000000000001', '00000000-0000-4000-e000-000000000001', now() - interval '6 hours'),
-      ('00000000-0000-4000-c000-000000000002', 'TIC-0001', 'equipo', 'laptop danada', 'Laptop con pantalla rota', 'Reporte de laptop Dell con daño de pantalla en Laboratorio B.', '00000000-0000-4000-a000-000000000002', 'medium', 'pendiente', '00000000-0000-4000-e000-000000000001', '00000000-0000-4000-e000-000000000001', now() - interval '2 hours'),
-      ('00000000-0000-4000-c000-000000000003', 'SEC-0002', 'seguridad', 'vidrio roto', 'Vidrio roto en estacionamiento P1', 'Vehículo con vidrio trasero roto en nivel 1.', '00000000-0000-4000-a000-000000000003', 'critical', 'pendiente', '00000000-0000-4000-e000-000000000001', '00000000-0000-4000-e000-000000000001', now() - interval '1 hours');
+      ('00000000-0000-4000-c000-000000000001', 'SEC-0001', 'seguridad', 'persona sospechosa', 'Intento de ingreso sin credencial', 'Persona intentó cruzar la garita 3 sin acreditación.', '00000000-0000-4000-a000-000000000001', 'high', 'en_atencion', '00000000-0000-4000-e000-000000000001', '00000000-0000-4000-e000-000000000001', now() - interval '6 hours'),
+      ('00000000-0000-4000-c000-000000000002', 'TIC-0001', 'equipo', 'laptop danada', 'Laptop con pantalla rota', 'Reporte de laptop Dell con daño de pantalla en Laboratorio B.', '00000000-0000-4000-a000-000000000002', 'medium', 'asignado', '00000000-0000-4000-e000-000000000001', '00000000-0000-4000-e000-000000000001', now() - interval '2 hours'),
+      ('00000000-0000-4000-c000-000000000003', 'SEC-0002', 'seguridad', 'vidrio roto', 'Vidrio roto en estacionamiento P1', 'Vehículo con vidrio trasero roto en nivel 1.', '00000000-0000-4000-a000-000000000003', 'critical', 'asignado', '00000000-0000-4000-e000-000000000001', '00000000-0000-4000-e000-000000000001', now() - interval '1 hours');
   end if;
 end $$;
 

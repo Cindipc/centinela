@@ -372,10 +372,10 @@ input[type='radio'] {
 .priority--medium { background: var(--info-soft); color: var(--accent); }
 .priority--low { background: var(--success-soft); color: var(--success-text); }
 
-.status--pendiente { background: var(--info-soft); color: var(--accent); }
-.status--en_proceso { background: var(--secondary-soft); color: var(--secondary); }
+.status--reportado { background: var(--warning-soft); color: var(--warning-text); }
+.status--asignado { background: var(--info-soft); color: var(--accent); }
+.status--en_atencion { background: var(--secondary-soft); color: var(--secondary); }
 .status--resuelto { background: var(--success-soft); color: var(--success-text); }
-.status--falsa_alarma { background: rgba(141, 176, 184, 0.14); color: var(--text-muted); }
 
 .status--operativo { background: var(--success-soft); color: var(--success-text); }
 .status--en_reparacion { background: var(--warning-soft); color: var(--warning-text); }

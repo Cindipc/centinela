@@ -10,13 +10,23 @@ const PRIORITY_ORDER: Record<IncidentPriority, number> = {
   low: 3,
 }
 
-const OPEN_STATUSES: IncidentStatus[] = ['pendiente', 'en_proceso']
+export const OPEN_STATUSES: IncidentStatus[] = ['reportado', 'asignado', 'en_atencion']
 
 export const STATUS_LABELS: Record<IncidentStatus, string> = {
-  pendiente: 'Pendiente',
-  en_proceso: 'En proceso',
+  reportado: 'Reportado',
+  asignado: 'Asignado',
+  en_atencion: 'En atención',
   resuelto: 'Resuelto',
-  falsa_alarma: 'Falsa alarma',
+}
+
+export const NEXT_STATUS: Partial<Record<IncidentStatus, IncidentStatus>> = {
+  reportado: 'asignado',
+  asignado: 'en_atencion',
+  en_atencion: 'resuelto',
+}
+
+export function isIncidentOpen(status: IncidentStatus): boolean {
+  return status !== 'resuelto'
 }
 
 /**
@@ -47,9 +57,14 @@ export function useIncidentQueue(type: IncidentType) {
       )
   )
 
-  const pendingCount = computed(() => scoped.value.filter((i) => i.status === 'pendiente').length)
-  const inProgressCount = computed(
-    () => scoped.value.filter((i) => i.status === 'en_proceso').length
+  const reportedCount = computed(
+    () => scoped.value.filter((i) => i.status === 'reportado').length
+  )
+  const assignedCount = computed(
+    () => scoped.value.filter((i) => i.status === 'asignado').length
+  )
+  const inAttentionCount = computed(
+    () => scoped.value.filter((i) => i.status === 'en_atencion').length
   )
   const unassignedCount = computed(
     () => scoped.value.filter((i) => !i.assignedTo && OPEN_STATUSES.includes(i.status)).length
@@ -68,8 +83,9 @@ export function useIncidentQueue(type: IncidentType) {
     zoneFilter,
     statusFilter,
     hideClosed,
-    pendingCount,
-    inProgressCount,
+    reportedCount,
+    assignedCount,
+    inAttentionCount,
     unassignedCount,
     reset,
   }

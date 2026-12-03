@@ -7,7 +7,8 @@ os.environ["SUPABASE_URL"] = ""
 os.environ["SUPABASE_SERVICE_ROLE_KEY"] = ""
 os.environ["SUPABASE_SECRET_KEY"] = ""
 os.environ["JAVA_AI_URL"] = "http://127.0.0.1:59998"
-os.environ["OLLAMA_URL"] = "http://127.0.0.1:59999"
+os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["CLAUDE_API_KEY"] = ""
 os.environ["AI_AUTH_REQUIRED"] = "false"
 
 from fastapi.testclient import TestClient
@@ -25,7 +26,8 @@ def demo_settings() -> Settings:
     return Settings(
         supabase_url="",
         supabase_service_role_key="",
-        ollama_url="http://127.0.0.1:59999",
+        anthropic_api_key="",
+        claude_api_key="",
         java_ai_url="http://127.0.0.1:59998",
         allow_synthetic=True,
         synthetic_min_incidents=24,
@@ -134,6 +136,7 @@ def test_api_endpoints_with_synthetic_fallback() -> None:
         health = client.get("/health")
         assert health.status_code == 200
         assert health.json()["service"] == "centinela-ai-python"
+        assert "claude" in health.json()["dependencies"]
 
         classify_response = client.post(
             "/ai/classify",
@@ -171,6 +174,13 @@ def test_api_endpoints_with_synthetic_fallback() -> None:
         )
         assert cluster_response.status_code == 200
         assert cluster_response.json()["clusters"]
+
+        clusters_response = client.post(
+            "/ai/clusters",
+            json={"days": 30, "organizationId": None},
+        )
+        assert clusters_response.status_code == 200
+        assert clusters_response.json()["clusters"]
 
         assign_response = client.post(
             "/ai/assign",

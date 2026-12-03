@@ -1,6 +1,7 @@
 import { getSupabase } from '../supabase/client'
 import type { Incident, Notification, PanicAlert } from '../types'
-import { mapIncident, mapNotification, mapPanicAlert } from './mappers'
+import { PANIC_SELECT, mapNotification, mapPanicAlert } from './mappers'
+import { getIncident } from './incidentsApi'
 
 export type Unsubscribe = () => void
 
@@ -21,9 +22,19 @@ export function subscribeToIncidents(
         ...(organizationId ? { filter: `organization_id=eq.${organizationId}` } : {}),
       },
       (payload) => {
-        const mapped = mapIncident(payload.new as never)
-        if (payload.eventType === 'INSERT') onInsert(mapped)
-        else if (payload.eventType === 'UPDATE') onUpdate?.(mapped)
+        const id = (payload.new as { id?: unknown } | null)?.id
+        if (typeof id !== 'string') return
+        const eventType = payload.eventType
+        void (async () => {
+          try {
+            const incident = await getIncident(id)
+            if (!incident) return
+            if (eventType === 'INSERT') onInsert(incident)
+            else if (eventType === 'UPDATE') onUpdate?.(incident)
+          } catch (cause) {
+            console.error('No se pudo cargar la incidencia del realtime:', cause)
+          }
+        })()
       }
     )
     .subscribe()
@@ -50,7 +61,22 @@ export function subscribeToPanics(
       },
       (payload) => {
         if (payload.eventType !== 'INSERT' && payload.eventType !== 'UPDATE') return
-        onChange(mapPanicAlert(payload.new as never), payload.eventType)
+        const id = (payload.new as { id?: unknown } | null)?.id
+        if (typeof id !== 'string') return
+        const eventType = payload.eventType
+        void (async () => {
+          try {
+            const { data, error } = await supabase
+              .from('panic_alerts')
+              .select(PANIC_SELECT)
+              .eq('id', id)
+              .maybeSingle()
+            if (error) throw error
+            if (data) onChange(mapPanicAlert(data as never), eventType)
+          } catch (cause) {
+            console.error('No se pudo cargar la alerta de pánico del realtime:', cause)
+          }
+        })()
       }
     )
     .subscribe()

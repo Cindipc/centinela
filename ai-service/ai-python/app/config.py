@@ -31,10 +31,13 @@ class Settings(BaseSettings):
     synthetic_seed: int = 42
     demo_organization_id: str = "00000000-0000-4000-d000-000000000001"
 
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5:0.5b"
-    ollama_vision_model: str = ""
-    ollama_timeout_seconds: float = 20.0
+    anthropic_api_key: str = ""
+    claude_api_key: str = ""
+    claude_base_url: str = "https://api.anthropic.com/v1"
+    claude_model: str = "claude-3-5-haiku-latest"
+    claude_vision_model: str = ""
+    claude_timeout_seconds: float = 20.0
+    claude_version: str = "2023-06-01"
 
     java_ai_url: str = "http://127.0.0.1:8003"
     java_timeout_seconds: float = 10.0
@@ -54,6 +57,10 @@ class Settings(BaseSettings):
     @property
     def service_role_key(self) -> str:
         return self.supabase_service_role_key or self.supabase_secret_key
+
+    @property
+    def resolved_claude_api_key(self) -> str:
+        return self.claude_api_key or self.anthropic_api_key
 
     @property
     def supabase_base_url(self) -> str:

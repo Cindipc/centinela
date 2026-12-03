@@ -37,8 +37,8 @@ const NAV: Record<Role, NavItem[]> = {
     { to: '/superadmin', label: 'Panel global' },
     { to: '/superadmin/universidades', label: 'Universidades' },
     { to: '/superadmin/licencias', label: 'Licencias' },
+    { to: '/superadmin/administradores', label: 'Administradores' },
     { to: '/auditoria', label: 'Auditoría' },
-    { to: '/mapa', label: 'Mapa global', mobile: false },
   ],
   admin: [
     { to: '/dashboard', label: 'Panel' },
@@ -47,10 +47,11 @@ const NAV: Record<Role, NavItem[]> = {
     { to: '/new-report', label: 'Nuevo reporte', primary: true },
     { to: '/emergency', label: 'Emergencia', mobile: false },
     { to: '/inventory', label: 'Inventario', mobile: false },
+    { to: '/maintenance', label: 'Mantenimiento', mobile: false },
+    { to: '/estadisticas', label: 'Estadísticas', mobile: false },
     { to: '/notifications', label: 'Notificaciones' },
     { to: '/settings', label: 'Configuración' },
     { to: '/configuracion/usuarios', label: 'Usuarios', mobile: false },
-    { to: '/auditoria', label: 'Auditoría', mobile: false },
   ],
   seguridad: [
     { to: '/seguridad/cola', label: 'Cola' },
@@ -58,6 +59,8 @@ const NAV: Record<Role, NavItem[]> = {
   ],
   ti: [
     { to: '/ti/tickets', label: 'Tickets' },
+    { to: '/maintenance', label: 'Mantenimiento', mobile: false },
+    { to: '/notifications', label: 'Notificaciones' },
     { to: '/mapa', label: 'Mapa', mobile: false },
   ],
   usuario: [

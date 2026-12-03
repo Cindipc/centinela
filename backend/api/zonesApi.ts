@@ -10,11 +10,27 @@ import type {
   DbDepartmentRow,
   DbProfileRow,
 } from '../types'
+import { assertLicenseWritable } from '../utils/licenseAccess'
+
+async function resolveOrganizationId(organizationId?: string | null): Promise<string | null> {
+  if (organizationId) return organizationId
+  const supabase = getSupabase()
+  const { data: auth } = await supabase.auth.getUser()
+  if (!auth.user) return null
+  const { data } = await supabase
+    .from('profiles')
+    .select('role, organization_id')
+    .eq('id', auth.user.id)
+    .maybeSingle()
+  if (data?.role === 'superadmin') return null
+  return (data?.organization_id as string | null | undefined) ?? null
+}
 
 export async function getZones(organizationId?: string | null): Promise<Zone[]> {
   const supabase = getSupabase()
   let query = supabase.from('zones').select(ZONE_SELECT).order('name')
-  if (organizationId) query = query.eq('organization_id', organizationId)
+  const organization = await resolveOrganizationId(organizationId)
+  if (organization) query = query.eq('organization_id', organization)
   const { data, error } = await query
   if (error) throw error
   return (data ?? []).map((r) => mapZone(r as unknown as DbZoneRow))
@@ -34,7 +50,8 @@ export async function getStaff(organizationId?: string | null): Promise<Profile[
     .select(PROFILE_SELECT)
     .in('role', ['admin', 'seguridad', 'ti'])
     .order('full_name')
-  if (organizationId) query = query.eq('organization_id', organizationId)
+  const organization = await resolveOrganizationId(organizationId)
+  if (organization) query = query.eq('organization_id', organization)
   const { data, error } = await query
   if (error) throw error
   return (data ?? []).map((r) => mapProfile(r as unknown as DbProfileRow))
@@ -53,6 +70,7 @@ export async function findZoneIdByName(
 }
 
 export async function createZone(input: ZoneInput): Promise<Zone> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const { data, error } = await supabase
     .from('zones')
@@ -73,6 +91,7 @@ export async function updateZone(
   id: string,
   patch: Partial<Omit<ZoneInput, 'location'>>
 ): Promise<Zone> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const dbPatch: Record<string, unknown> = {}
   if (patch.name !== undefined) dbPatch.name = patch.name
@@ -89,6 +108,7 @@ export async function updateZone(
 }
 
 export async function deleteZone(id: string): Promise<void> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
   const { error } = await supabase.from('zones').delete().eq('id', id)
   if (error) throw error
@@ -99,10 +119,15 @@ export async function deleteZone(id: string): Promise<void> {
  * PostGIS recibe el point como GeoJSON, igual que al crear incidencias.
  */
 export async function updateZoneLocation(id: string, point: GeoPoint): Promise<void> {
+  await assertLicenseWritable()
   const supabase = getSupabase()
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('zones')
     .update({ location: { type: 'Point', coordinates: [point.lng, point.lat] } })
     .eq('id', id)
+    .select('id')
   if (error) throw error
+  if (!data || data.length === 0) {
+    throw new Error('No se pudo mover la zona: sin permiso o no existe.')
+  }
 }
